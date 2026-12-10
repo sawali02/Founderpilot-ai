@@ -64,7 +64,14 @@ class SourceRow(Base):
     retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     verification_status: Mapped[str] = mapped_column(String(40))
 
-# reports table is added in Phase 5.
+class StageOutput(Base):
+    """Validation + blueprint results (a dedicated reports table arrives with Phase 5)."""
+    __tablename__ = "stage_outputs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    stage: Mapped[str] = mapped_column(String(30))
+    data: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 def make_session_factory(url: str):
     engine = create_engine(url, connect_args={"check_same_thread": False})

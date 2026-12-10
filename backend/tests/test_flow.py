@@ -9,7 +9,8 @@ from backend.schemas.ideas import ProjectIn, IdeationOutput
 from backend.agents import ideation
 from backend import llm
 from backend.main import app
-from backend.agents import research
+from backend.agents import research, validation, planner
+from backend.schemas.validation import CRITERIA
 from backend.schemas.research import ResearchResult
 
 def fake_json(n=6):
@@ -22,6 +23,25 @@ BODY = dict(problem_statement="Students struggle to find internships", industry=
             geography="India", budget=1000, currency="USD", timeline="7 days", team_size=3,
             technical_expertise="intermediate")
 client = TestClient(app)
+
+def fake_assess(idea, res, brief):
+    return {"idea_id": idea["id"], "title": idea["title"], "criteria": {c: {"score": 3, "explanation": "e", "evidence_backed": False, "source_urls": []} for c in CRITERIA},
+            "risks": ["r"], "feasibility_concerns": [], "business_model_weaknesses": [], "unanswered_questions": [], "experiments": [],
+            "challenge": {"counterarguments": ["c"], "critical_assumptions": [], "invalidating_experiments": []}, "note": "n"}
+
+def fake_bp(idea, res, assess, brief, decision):
+    return {"problem": "p", "target_audience": "t", "value_proposition": "v", "must_have": ["m"], "should_have": [], "future": [], "excluded": [],
+            "tech_stack": ["x"], "components": ["c"], "integrations": [], "dependencies": [],
+            "roadmap": [{"week": 1, "goal": "g", "tasks": ["t"], "dependencies": [], "complexity": "low", "deliverables": []},
+                        {"week": 3, "goal": "g2", "tasks": ["t"], "dependencies": [], "complexity": "low", "deliverables": []}],
+            "interview_questions": ["q"], "customer_segments": ["s"], "experiments": [{"name": "n", "method": "m", "success_criteria": "s"}],
+            "key_assumptions": ["a"], "monetization": ["m"], "acquisition_channels": ["a"], "business_risks": ["b"]}
+
+@pytest.fixture(autouse=True)
+def mock_stages(monkeypatch):
+    monkeypatch.setattr(research, "research_idea", fake_research)
+    monkeypatch.setattr(validation, "assess_idea", fake_assess)
+    monkeypatch.setattr(planner, "build_blueprint", fake_bp)
 
 def test_input_validation():
     with pytest.raises(ValidationError):
@@ -58,9 +78,9 @@ def test_pause_resume_and_idempotency(monkeypatch):
     assert client.post(f"/api/projects/{pid}/approve-ideas", json={"selected_ids": ids[:2]}).status_code == 200
     rs = client.get(f"/api/projects/{pid}/research").json()
     assert len(rs) == 2 and rs[0]["sources"][0]["verification_status"] == "fetched_verified"
-    assert client.get(f"/api/projects/{pid}").json()["workflow_status"] == "research_complete"
+    assert client.get(f"/api/projects/{pid}").json()["workflow_status"] == "awaiting_mvp_direction"
     assert client.post(f"/api/projects/{pid}/approve-ideas", json={"selected_ids": ids[:2]}).status_code == 409
-    assert client.get(f"/api/projects/{pid}/status").json()["paused_at"] == []
+    assert client.get(f"/api/projects/{pid}/status").json()["paused_at"] == ["human_approval_2"]
 
 def test_llm_failure_is_reported_and_retryable(monkeypatch):
     def boom(*a, **k): raise llm.LLMError("down")
