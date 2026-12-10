@@ -173,11 +173,11 @@ def llm_check():
 def tools_check():
     t = time.time()
     try:
-        r = search.web_search("project management software")
-        return {"ok": bool(r), "results": len(r), "latency_ms": int((time.time() - t) * 1000), "first": r[0].url if r else None,
-                "error": None if r else "Search returned no results (blocked or markup changed)"}
+        used, r = search.search_with_provider("project management software")
+        return {"ok": bool(r), "provider": used, "results": len(r), "latency_ms": int((time.time() - t) * 1000),
+                "first": r[0].url if r else None, "error": None if r else "Search returned no results"}
     except search.SearchError as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "provider": search.active_provider(), "error": str(e)}
 
 def _validation_view(db, pid, weights=None):
     data = _stage(db, pid, "validation").data["assessments"]

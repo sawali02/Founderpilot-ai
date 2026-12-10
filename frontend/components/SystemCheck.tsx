@@ -10,7 +10,7 @@ function Row({ title, c }: { title: string; c: Check | null }) {
   return (<div className="flex items-start gap-2 text-sm">
     {c.ok ? <CheckCircle2 className="h-5 w-5 text-emerald-600" /> : <XCircle className="h-5 w-5 text-red-600" />}
     <div><div className="font-medium">{title}: {c.ok ? "working" : "failed"}</div>
-      <div className="text-slate-600">{c.provider && `${c.provider} / ${c.model || "(no model set)"} · `}{c.latency_ms !== undefined && `${c.latency_ms} ms`}{c.results !== undefined && ` · ${c.results} results`}</div>
+      <div className="text-slate-600">{c.provider && `${c.provider}${c.model !== undefined ? ` / ${c.model || "(no model set)"}` : ""} · `}{c.latency_ms !== undefined && `${c.latency_ms} ms`}{c.results !== undefined && ` · ${c.results} results`}</div>
       {c.sample && <code className="text-xs text-slate-500">{c.sample}</code>}
       {c.error && <div className="text-red-700">{c.error}</div>}</div></div>);
 }

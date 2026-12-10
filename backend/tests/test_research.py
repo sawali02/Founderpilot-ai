@@ -44,7 +44,7 @@ def test_search_retries_then_fails(monkeypatch):
     calls = []
     t = httpx.MockTransport(lambda r: (calls.append(1), httpx.Response(429))[1])
     with pytest.raises(search.SearchError):
-        search.web_search("q", transport=t)
+        search.web_search("q", transport=t, provider="duckduckgo")
     assert len(calls) == 3
 
 PAGE = "Acme Tutor is an online tutoring marketplace for students. Plans start at $19 per month for students."

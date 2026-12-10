@@ -7,6 +7,9 @@ class Settings(BaseSettings):
     groq_model: str = ""
     ollama_host: str = "http://localhost:11434"
     ollama_model: str = ""
+    search_providers: str = "tavily,serper"   # tried in order; unconfigured ones are skipped
+    tavily_api_key: str = ""
+    serper_api_key: str = ""
     app_db_url: str = "sqlite:///./founderpilot.db"
     checkpoint_db: str = "./checkpoints.db"
 

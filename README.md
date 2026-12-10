@@ -80,6 +80,20 @@ uvicorn backend.main:app --reload
 
 API docs are served at http://localhost:8000/docs.
 
+> **Groq retires models regularly.** `llama-3.1-8b-instant` and `llama-3.3-70b-versatile` were shut down on 16 Aug 2026 and now return 404. If the System check fails with "model not found", it lists the models your key can use; copy one into `GROQ_MODEL` and restart the backend.
+
+### Configure web search
+
+Search uses a fallback chain: **Tavily first, then Serper.dev**. If Tavily errors (bad key, rate or plan limit) or returns nothing, the same query goes to Serper automatically. Providers without a key are skipped.
+
+```
+SEARCH_PROVIDERS=tavily,serper
+TAVILY_API_KEY=tvly-your-key        # app.tavily.com
+SERPER_API_KEY=your-serper-key      # serper.dev
+```
+
+You can set just one key. Only if neither is set does search fail, with the message "No search provider configured". Both providers only supply URLs: the app fetches each page itself and verifies every quote, so evidence rules are unchanged. DuckDuckGo's keyless endpoint is still available (`SEARCH_PROVIDERS=duckduckgo`) but it usually answers HTTP 202 and is not recommended. Check each provider's dashboard for current free-tier limits. The **Test web search** button reports which provider actually answered. Restart the backend after editing `.env`.
+
 ### Run the frontend
 
 ```bash
@@ -97,7 +111,7 @@ Open the home page and press **Test LLM** and **Test web search** first. If the 
 ```
 LLM_PROVIDER=groq
 GROQ_API_KEY=your_key
-GROQ_MODEL=<an open-weight model id available on your account>
+GROQ_MODEL=openai/gpt-oss-20b
 ```
 
 **Ollama (local):** install Ollama, pull a model, then set:
