@@ -9,6 +9,8 @@ from backend.schemas.ideas import ProjectIn, IdeationOutput
 from backend.agents import ideation
 from backend import llm
 from backend.main import app
+from backend.agents import research
+from backend.schemas.research import ResearchResult
 
 def fake_json(n=6):
     idea = lambda k: {"title": f"Idea {k}", "description": "d", "target_audience": "students",
@@ -36,7 +38,14 @@ def test_ideation_fails_after_retries(monkeypatch):
     with pytest.raises(llm.LLMError):
         ideation.generate_ideas({})
 
+def fake_research(idea, brief, **k):
+    return ResearchResult(idea_id=idea["id"], idea_title=idea["title"], queries_used=["q"], iterations=1, competitors=[],
+        claims=[], sources=[{"title": "t", "url": "https://x.com", "retrieved_at": "2026-01-01T00:00:00Z",
+        "verification_status": "fetched_verified", "extracted_evidence": "e"}], missing_information=["m"], failures=[],
+        duration_seconds=0.1).model_dump(mode="json")
+
 def test_pause_resume_and_idempotency(monkeypatch):
+    monkeypatch.setattr(research, "research_idea", fake_research)
     monkeypatch.setattr(llm, "complete", lambda *a, **k: fake_json())
     pid = client.post("/api/projects", json=BODY).json()["id"]
     assert client.post(f"/api/projects/{pid}/start").status_code == 202
@@ -47,6 +56,9 @@ def test_pause_resume_and_idempotency(monkeypatch):
     assert client.post(f"/api/projects/{pid}/approve-ideas", json={"selected_ids": ids[:4]}).status_code == 422
     assert client.post(f"/api/projects/{pid}/approve-ideas", json={"selected_ids": [9999]}).status_code == 422
     assert client.post(f"/api/projects/{pid}/approve-ideas", json={"selected_ids": ids[:2]}).status_code == 200
+    rs = client.get(f"/api/projects/{pid}/research").json()
+    assert len(rs) == 2 and rs[0]["sources"][0]["verification_status"] == "fetched_verified"
+    assert client.get(f"/api/projects/{pid}").json()["workflow_status"] == "research_complete"
     assert client.post(f"/api/projects/{pid}/approve-ideas", json={"selected_ids": ids[:2]}).status_code == 409
     assert client.get(f"/api/projects/{pid}/status").json()["paused_at"] == []
 
@@ -56,3 +68,19 @@ def test_llm_failure_is_reported_and_retryable(monkeypatch):
     pid = client.post("/api/projects", json=BODY).json()["id"]
     assert client.post(f"/api/projects/{pid}/start").status_code == 502
     assert client.get(f"/api/projects/{pid}").json()["workflow_status"] == "created"
+
+def test_research_llm_failure_then_retry_resumes(monkeypatch):
+    monkeypatch.setattr(llm, "complete", lambda *a, **k: fake_json())
+    state = {"fail": True}
+    def flaky(idea, brief, **k):
+        if state["fail"]: raise llm.LLMError("down")
+        return fake_research(idea, brief)
+    monkeypatch.setattr(research, "research_idea", flaky)
+    pid = client.post("/api/projects", json=BODY).json()["id"]
+    client.post(f"/api/projects/{pid}/start")
+    ids = [i["id"] for i in client.get(f"/api/projects/{pid}/ideas").json()]
+    assert client.post(f"/api/projects/{pid}/approve-ideas", json={"selected_ids": ids[:1]}).status_code == 502
+    assert client.post(f"/api/projects/{pid}/approve-ideas", json={"selected_ids": ids[:1]}).status_code == 409
+    state["fail"] = False
+    assert client.post(f"/api/projects/{pid}/retry-research").status_code == 200
+    assert len(client.get(f"/api/projects/{pid}/research").json()) == 1

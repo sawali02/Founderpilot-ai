@@ -46,7 +46,25 @@ class Decision(Base):
     reasoning: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
-# research, sources, reports tables are added in Phase 3/5.
+class Research(Base):
+    __tablename__ = "research"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    idea_id: Mapped[int] = mapped_column(ForeignKey("ideas.id"), index=True)
+    findings_json: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class SourceRow(Base):
+    __tablename__ = "sources"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    research_id: Mapped[int] = mapped_column(ForeignKey("research.id"), index=True)
+    title: Mapped[str] = mapped_column(String(400))
+    url: Mapped[str] = mapped_column(Text)
+    extracted_evidence: Mapped[str] = mapped_column(Text, default="")
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    verification_status: Mapped[str] = mapped_column(String(40))
+
+# reports table is added in Phase 5.
 
 def make_session_factory(url: str):
     engine = create_engine(url, connect_args={"check_same_thread": False})
