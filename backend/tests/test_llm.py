@@ -25,7 +25,49 @@ def test_json_mode_rejected_falls_back_without_it(monkeypatch):
     monkeypatch.setattr(httpx, "post", post)
     assert llm.complete("s", "u") == "{}" and calls == [True, False]
 
-def test_rate_limit_message(monkeypatch):
-    monkeypatch.setattr(httpx, "post", lambda *a, **k: resp(429))
-    with pytest.raises(llm.LLMError, match="Rate limited"):
+OK = {"choices": [{"message": {"content": "{}"}}]}
+TPM = {"error": {"message": "Rate limit reached ... on tokens per minute (TPM): Limit 8000. Please try again in 25.3s."}}
+
+@pytest.fixture
+def sleeps(monkeypatch):
+    waits = []
+    monkeypatch.setattr(llm, "_sleep", waits.append)
+    return waits
+
+def test_rate_limit_gives_up_with_groq_message(monkeypatch, sleeps):
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: resp(429, json=TPM))
+    with pytest.raises(llm.LLMError, match="Rate limited") as e:
         llm.complete("s", "u")
+    assert "tokens per minute" in str(e.value)
+    assert len(sleeps) == llm.RATE_LIMIT_RETRIES
+
+def test_rate_limit_waits_retry_after_then_succeeds(monkeypatch, sleeps):
+    out = iter([resp(429, headers={"retry-after": "7"}, json=TPM), resp(200, json=OK)])
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: next(out))
+    assert llm.complete("s", "u") == "{}" and sleeps == [7.0]
+
+def test_rate_limit_wait_parsed_from_message_and_capped(monkeypatch, sleeps):
+    out = iter([resp(429, json=TPM), resp(429, text="Please try again in 3m2s"), resp(200, json=OK)])
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: next(out))
+    assert llm.complete("s", "u") == "{}"
+    assert sleeps == [25.3, llm.MAX_RATE_LIMIT_WAIT]
+
+def test_json_validate_failure_retries_without_json_mode(monkeypatch, sleeps):
+    calls = []
+    def post(url, headers, json, timeout):
+        calls.append("response_format" in json)
+        if json.get("response_format"):
+            return resp(400, json={"error": {"message": "Failed to validate JSON. Please adjust your prompt.", "code": "json_validate_failed"}})
+        return resp(200, json=OK)
+    monkeypatch.setattr(httpx, "post", post)
+    assert llm.complete("s", "u") == "{}" and calls == [True, False]
+
+def test_other_400_is_not_retried(monkeypatch, sleeps):
+    calls = []
+    def post(url, headers, json, timeout):
+        calls.append(1)
+        return resp(400, json={"error": {"message": "context length exceeded"}})
+    monkeypatch.setattr(httpx, "post", post)
+    with pytest.raises(llm.LLMError, match="context length"):
+        llm.complete("s", "u")
+    assert calls == [1]
