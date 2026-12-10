@@ -8,8 +8,11 @@
 - agents/research.py: bounded search->extract->refine loop; competitors/claims kept only if the LLM's quote is found verbatim in the fetched page; unverified claims labelled 'hypothesis'
 - research + sources tables, GET /research, POST /retry-research (resumes failed node from checkpoint)
 - NOT verified live: container network blocks DuckDuckGo, so real search/fetch has only been tested against mocks
+## Done (tested with mocks): Phase 4 + frontend
+- Validation/Critic agent with evidence caps, deterministic scoring/ranking, Challenge My Idea data
+- Checkpoint 2 (approve-mvp), MVP Planner, deterministic budget calculator (prices default to 0)
+- /api/llm/check and /api/tools/check diagnostics
+- Next.js frontend (builds under strict TS): landing + System check, form, idea explorer, research, validation, blueprint, dashboard
 ## Not yet built
-- Validation/Critic agent + deterministic scoring, Checkpoint 2, MVP Planner, budget calculator
-- research/sources/reports tables, report + PDF export, benchmarking
-- Entire Next.js frontend (frontend/ is empty)
-- Live LLM call not yet verified (needs GROQ_API_KEY/GROQ_MODEL or Ollama model)
+- HTML report + PDF export, benchmarking page, reject/edit ideas, shadcn/Recharts, auth
+- Live LLM + live search not verified; frontend not click-tested in a browser

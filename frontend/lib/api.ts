@@ -1,0 +1,52 @@
+import type { Project, Idea, Research, ValidationView, BlueprintData, BudgetAssumptions, Check } from "@/types";
+
+export const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+function explain(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map((e: { loc?: (string | number)[]; msg?: string }) => `${(e.loc ?? []).slice(1).join(".")}: ${e.msg}`).join("; ");
+  if (detail && typeof detail === "object") {
+    const d = detail as { detail?: string; error?: string };
+    return d.detail ? `${d.error ?? "error"}: ${d.detail}` : d.error ?? JSON.stringify(detail);
+  }
+  return "Unknown error";
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(API + path, { ...init, headers: { "Content-Type": "application/json" }, cache: "no-store" });
+  } catch {
+    throw new ApiError(0, `Cannot reach the backend at ${API}. Is uvicorn running?`);
+  }
+  if (!res.ok) {
+    let body: { detail?: unknown } = {};
+    try { body = await res.json(); } catch { /* non-JSON error */ }
+    throw new ApiError(res.status, explain(body.detail ?? `HTTP ${res.status}`));
+  }
+  return res.json() as Promise<T>;
+}
+const post = <T,>(path: string, body?: unknown) => req<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const api = {
+  checkLlm: () => req<Check>("/api/llm/check"),
+  checkSearch: () => req<Check>("/api/tools/check"),
+  projects: () => req<Project[]>("/api/projects"),
+  project: (id: number) => req<Project>(`/api/projects/${id}`),
+  create: (b: unknown) => post<Project>("/api/projects", b),
+  start: (id: number) => post<Project>(`/api/projects/${id}/start`),
+  ideas: (id: number) => req<Idea[]>(`/api/projects/${id}/ideas`),
+  approveIdeas: (id: number, selected_ids: number[], notes: string) => post<Project>(`/api/projects/${id}/approve-ideas`, { selected_ids, notes }),
+  retryResearch: (id: number) => post<Project>(`/api/projects/${id}/retry-research`),
+  research: (id: number) => req<Research[]>(`/api/projects/${id}/research`),
+  validation: (id: number) => req<ValidationView>(`/api/projects/${id}/validation`),
+  rescore: (id: number, weights: Record<string, number>) => post<ValidationView>(`/api/projects/${id}/validation/score`, { weights }),
+  approveMvp: (id: number, b: { idea_id: number; reasoning: string; constraints: string; modified_description: string }) => post<Project>(`/api/projects/${id}/approve-mvp`, b),
+  retryPlanning: (id: number) => post<Project>(`/api/projects/${id}/retry-planning`),
+  blueprint: (id: number) => req<BlueprintData>(`/api/projects/${id}/blueprint`),
+  setBudget: (id: number, a: BudgetAssumptions) => post<BlueprintData>(`/api/projects/${id}/budget`, a),
+};
