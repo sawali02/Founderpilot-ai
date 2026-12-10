@@ -2,7 +2,8 @@ import logging
 from fastapi import FastAPI, HTTPException
 from langgraph.types import Command
 from backend.config import get_settings
-from backend.models.db import make_session_factory, Project, Idea, Decision
+from datetime import datetime
+from backend.models.db import make_session_factory, Project, Idea, Decision, Research, SourceRow
 from backend.schemas.ideas import ProjectIn, IdeaApproval
 from backend.graph.workflow import build_graph, thread_config
 from backend.llm import LLMError
@@ -80,19 +81,59 @@ def ideas(pid: int):
                  "pros": i.pros, "cons": i.cons, "complexity": i.complexity, "assumptions": i.assumptions,
                  "selected": i.selected} for i in db.query(Idea).filter_by(project_id=pid)]
 
+def _finish_research(db, p, pid):
+    for idea_id, r in graph.get_state(thread_config(pid)).values["research"].items():
+        row = Research(project_id=pid, idea_id=int(idea_id), findings_json=r)
+        db.add(row); db.flush()
+        for src in r["sources"]:
+            db.add(SourceRow(research_id=row.id, title=src["title"][:400], url=src["url"],
+                             extracted_evidence=src["extracted_evidence"],
+                             retrieved_at=datetime.fromisoformat(src["retrieved_at"]),
+                             verification_status=src["verification_status"]))
+    p.workflow_status = "research_complete"; db.commit()
+    return _summary(p)
+
 @app.post("/api/projects/{pid}/approve-ideas")
 def approve_ideas(pid: int, body: IdeaApproval):
     with Session() as db:
         p = _p(db, pid)
         if p.workflow_status != "awaiting_idea_selection":  # idempotency: double submit -> 409
             raise HTTPException(409, {"error": "not_awaiting_selection", "status": p.workflow_status})
-        valid = {i.id for i in db.query(Idea).filter_by(project_id=pid)}
-        if not set(body.selected_ids) <= valid:
+        chosen = db.query(Idea).filter(Idea.project_id == pid, Idea.id.in_(body.selected_ids)).all()
+        if len(chosen) != len(set(body.selected_ids)):
             raise HTTPException(422, {"error": "unknown_idea_id"})
-        graph.invoke(Command(resume=body.model_dump()), thread_config(pid))
-        for i in db.query(Idea).filter(Idea.project_id == pid, Idea.id.in_(body.selected_ids)):
+        for i in chosen:
             i.selected = True
-        db.add(Decision(project_id=pid, checkpoint="idea_selection",
-                        selected_option=body.model_dump(), reasoning=body.notes))
-        p.workflow_status = "ideas_approved"; db.commit()
-        return _summary(p)
+        db.add(Decision(project_id=pid, checkpoint="idea_selection", selected_option=body.model_dump(), reasoning=body.notes))
+        p.workflow_status = "running_research"; db.commit()
+        payload = {**body.model_dump(), "selected_ideas": [
+            {"id": i.id, "title": i.title, "description": i.description, "target_audience": i.target_audience,
+             "assumptions": i.assumptions} for i in chosen]}
+        try:
+            graph.invoke(Command(resume=payload), thread_config(pid))
+        except LLMError as e:
+            log.exception("research failed")
+            p.workflow_status = "research_failed"; db.commit()
+            raise HTTPException(502, {"error": "llm_failed", "detail": str(e), "retry": f"/api/projects/{pid}/retry-research"})
+        return _finish_research(db, p, pid)
+
+@app.post("/api/projects/{pid}/retry-research")
+def retry_research(pid: int):
+    with Session() as db:
+        p = _p(db, pid)
+        if p.workflow_status != "research_failed":
+            raise HTTPException(409, {"error": "not_failed", "status": p.workflow_status})
+        p.workflow_status = "running_research"; db.commit()
+        try:
+            graph.invoke(None, thread_config(pid))  # resumes from the failed node's checkpoint
+        except LLMError as e:
+            p.workflow_status = "research_failed"; db.commit()
+            raise HTTPException(502, {"error": "llm_failed", "detail": str(e)})
+        return _finish_research(db, p, pid)
+
+@app.get("/api/projects/{pid}/research")
+def get_research(pid: int):
+    with Session() as db:
+        _p(db, pid)
+        return [{"idea_id": r.idea_id, "created_at": r.created_at.isoformat(), **r.findings_json}
+                for r in db.query(Research).filter_by(project_id=pid)]
