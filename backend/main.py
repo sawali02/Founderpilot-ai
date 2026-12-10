@@ -147,6 +147,7 @@ def retry_research(pid: int):
         try:
             graph.invoke(None, thread_config(pid))  # resumes from the failed node's checkpoint
         except LLMError as e:
+            log.exception("research retry failed")
             p.workflow_status = "research_failed"; db.commit()
             raise HTTPException(502, {"error": "llm_failed", "detail": str(e)})
         return _finish_research(db, p, pid)
@@ -232,6 +233,7 @@ def retry_planning(pid: int):
         try:
             graph.invoke(None, thread_config(pid))
         except LLMError as e:
+            log.exception("planning retry failed")
             p.workflow_status = "planning_failed"; db.commit()
             raise HTTPException(502, {"error": "llm_failed", "detail": str(e)})
         return _finish_planning(db, p, pid)

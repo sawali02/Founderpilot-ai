@@ -114,6 +114,8 @@ GROQ_API_KEY=your_key
 GROQ_MODEL=openai/gpt-oss-20b
 ```
 
+The free tier allows about 8,000 tokens per minute, and each researched page uses roughly 3,500. When Groq answers 429, the backend waits the time Groq asks for (up to 65 s) and retries up to 4 times, so research on the free tier is slow (several minutes per idea) rather than failing. If Groq's JSON mode rejects a response ("Failed to validate JSON"), the request is retried once without JSON mode.
+
 **Ollama (local):** install Ollama, pull a model, then set:
 ```
 LLM_PROVIDER=ollama

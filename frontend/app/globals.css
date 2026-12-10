@@ -1,3 +1,36 @@
-@tailwind base; @tailwind components; @tailwind utilities;
-body { @apply bg-slate-50 text-slate-900 antialiased; }
-@media print { nav, .no-print { display: none !important; } body { background: white; } }
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body { @apply bg-slate-50 text-slate-900 antialiased; }
+  ::selection { @apply bg-indigo-100 text-indigo-900; }
+  input[type="range"] { accent-color: #4f46e5; }
+  input[type="radio"], input[type="checkbox"] { accent-color: #4f46e5; }
+}
+
+@layer components {
+  .field {
+    @apply mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm transition
+      placeholder:text-slate-400 hover:border-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-500/10;
+  }
+  .link { @apply font-medium text-indigo-600 underline-offset-2 transition hover:text-indigo-500 hover:underline; }
+}
+
+/* Soft brand glow behind the landing hero */
+.hero-glow {
+  background:
+    radial-gradient(60% 60% at 50% 0%, rgba(99, 102, 241, 0.16) 0%, rgba(99, 102, 241, 0) 70%),
+    radial-gradient(40% 40% at 85% 20%, rgba(16, 185, 129, 0.08) 0%, rgba(16, 185, 129, 0) 70%);
+}
+.grid-fade {
+  background-image: linear-gradient(to right, rgba(15, 23, 42, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.05) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, black 30%, transparent 80%);
+}
+
+@media print {
+  nav, footer, .no-print { display: none !important; }
+  body { background: white; }
+}
