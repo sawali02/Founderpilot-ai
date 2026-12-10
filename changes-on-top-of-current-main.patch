@@ -1,0 +1,458 @@
+From 918fffe5122ac8c3d7404e4f2bacb05c9f34809c Mon Sep 17 00:00:00 2001
+From: sawali02 <sawalishrirampawar02@gmail.com>
+Date: Thu, 10 Dec 2026 10:27:22 +0000
+Subject: [PATCH] feat: Groq error reporting, Tavily search with Serper
+ fallback, untrack local env/generated files
+
+---
+ .env.example                           |  10 +++
+ .gitignore                             |   2 +
+ README.md                              |  16 +++-
+ backend/config.py                      |   3 +
+ backend/llm.py                         |  31 +++++--
+ backend/main.py                        |   8 +-
+ backend/tests/test_llm.py              |  31 +++++++
+ backend/tests/test_research.py         |   2 +-
+ backend/tests/test_search_providers.py |  73 +++++++++++++++++
+ backend/tools/search.py                | 109 ++++++++++++++++++++++++-
+ frontend/components/SystemCheck.tsx    |   2 +-
+ frontend/next-env.d.ts                 |   5 --
+ 12 files changed, 273 insertions(+), 19 deletions(-)
+ create mode 100644 .env.example
+ create mode 100644 backend/tests/test_llm.py
+ create mode 100644 backend/tests/test_search_providers.py
+ delete mode 100644 frontend/next-env.d.ts
+
+diff --git a/.env.example b/.env.example
+new file mode 100644
+index 0000000..1db4efb
+--- /dev/null
++++ b/.env.example
+@@ -0,0 +1,10 @@
++LLM_PROVIDER=groq            # groq | ollama
++GROQ_API_KEY=                # free key from console.groq.com
++GROQ_MODEL=openai/gpt-oss-20b   # Groq retires models often; the System check lists valid ones if this 404s
++OLLAMA_HOST=http://localhost:11434
++OLLAMA_MODEL=                # e.g. a model you pulled locally
++APP_DB_URL=sqlite:///./founderpilot.db
++CHECKPOINT_DB=./checkpoints.db
++SEARCH_PROVIDERS=tavily,serper   # tried in order; add duckduckgo (keyless, often blocked) only if you want it
++TAVILY_API_KEY=                 # free key from app.tavily.com (primary)
++SERPER_API_KEY=                 # key from serper.dev (fallback)
+diff --git a/.gitignore b/.gitignore
+index add9a63..2ff415e 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -4,3 +4,5 @@ __pycache__/
+ node_modules/
+ .next/
+ .pytest_cache/
++*.tsbuildinfo
++next-env.d.ts
+diff --git a/README.md b/README.md
+index c335e4b..dfa9849 100644
+--- a/README.md
++++ b/README.md
+@@ -80,6 +80,20 @@ uvicorn backend.main:app --reload
+ 
+ API docs are served at http://localhost:8000/docs.
+ 
++> **Groq retires models regularly.** `llama-3.1-8b-instant` and `llama-3.3-70b-versatile` were shut down on 16 Aug 2026 and now return 404. If the System check fails with "model not found", it lists the models your key can use; copy one into `GROQ_MODEL` and restart the backend.
++
++### Configure web search
++
++Search uses a fallback chain: **Tavily first, then Serper.dev**. If Tavily errors (bad key, rate or plan limit) or returns nothing, the same query goes to Serper automatically. Providers without a key are skipped.
++
++```
++SEARCH_PROVIDERS=tavily,serper
++TAVILY_API_KEY=tvly-your-key        # app.tavily.com
++SERPER_API_KEY=your-serper-key      # serper.dev
++```
++
++You can set just one key. Only if neither is set does search fail, with the message "No search provider configured". Both providers only supply URLs: the app fetches each page itself and verifies every quote, so evidence rules are unchanged. DuckDuckGo's keyless endpoint is still available (`SEARCH_PROVIDERS=duckduckgo`) but it usually answers HTTP 202 and is not recommended. Check each provider's dashboard for current free-tier limits. The **Test web search** button reports which provider actually answered. Restart the backend after editing `.env`.
++
+ ### Run the frontend
+ 
+ ```bash
+@@ -97,7 +111,7 @@ Open the home page and press **Test LLM** and **Test web search** first. If the
+ ```
+ LLM_PROVIDER=groq
+ GROQ_API_KEY=your_key
+-GROQ_MODEL=<an open-weight model id available on your account>
++GROQ_MODEL=openai/gpt-oss-20b
+ ```
+ 
+ **Ollama (local):** install Ollama, pull a model, then set:
+diff --git a/backend/config.py b/backend/config.py
+index 91d90b5..d93df22 100644
+--- a/backend/config.py
++++ b/backend/config.py
+@@ -7,6 +7,9 @@ class Settings(BaseSettings):
+     groq_model: str = ""
+     ollama_host: str = "http://localhost:11434"
+     ollama_model: str = ""
++    search_providers: str = "tavily,serper"   # tried in order; unconfigured ones are skipped
++    tavily_api_key: str = ""
++    serper_api_key: str = ""
+     app_db_url: str = "sqlite:///./founderpilot.db"
+     checkpoint_db: str = "./checkpoints.db"
+ 
+diff --git a/backend/llm.py b/backend/llm.py
+index d8ef8aa..8c907c1 100644
+--- a/backend/llm.py
++++ b/backend/llm.py
+@@ -5,6 +5,23 @@ from backend.config import get_settings
+ class LLMError(Exception):
+     pass
+ 
++GROQ = "https://api.groq.com/openai/v1"
++
++def _groq_error(r: httpx.Response, key: str) -> str:
++    """Explain a Groq failure using Groq's own message; on 404 also list the models this key can use."""
++    try:
++        msg = r.json()["error"]["message"]
++    except Exception:
++        msg = r.text[:300]
++    extra = ""
++    if r.status_code == 404:
++        try:
++            ids = sorted(m["id"] for m in httpx.get(f"{GROQ}/models", headers={"Authorization": f"Bearer {key}"}, timeout=15).json()["data"])
++            extra = " Models available to your key: " + ", ".join(ids[:30]) + ". Set GROQ_MODEL to one of these."
++        except Exception:
++            extra = " (Could not fetch the model list.) The model name is probably retired; check console.groq.com/docs/models."
++    return f"Groq HTTP {r.status_code}: {msg}.{extra}"
++
+ def complete(system: str, user: str, json_mode: bool = True, timeout: float = 90) -> str:
+     s = get_settings()
+     try:
+@@ -13,14 +30,18 @@ def complete(system: str, user: str, json_mode: bool = True, timeout: float = 90
+                 raise LLMError("GROQ_API_KEY and GROQ_MODEL must be set")
+             body = {"model": s.groq_model, "temperature": 0.7,
+                     "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
++            headers = {"Authorization": f"Bearer {s.groq_api_key}"}
+             if json_mode:
+                 body["response_format"] = {"type": "json_object"}
+-            r = httpx.post("https://api.groq.com/openai/v1/chat/completions",
+-                           headers={"Authorization": f"Bearer {s.groq_api_key}"}, json=body, timeout=timeout)
++            r = httpx.post(f"{GROQ}/chat/completions", headers=headers, json=body, timeout=timeout)
++            if r.status_code == 400 and json_mode and "response_format" in r.text:
++                body.pop("response_format")  # some models reject JSON mode; the prompt already demands JSON
++                r = httpx.post(f"{GROQ}/chat/completions", headers=headers, json=body, timeout=timeout)
+             if r.status_code == 429:
+-                raise LLMError("Rate limited by provider; retry shortly")
+-            r.raise_for_status()
+-            return r.json()["choices"][0]["message"]["content"]
++                raise LLMError("Rate limited by Groq; wait a moment and retry")
++            if r.status_code >= 400:
++                raise LLMError(_groq_error(r, s.groq_api_key))
++            return r.json()["choices"][0]["message"]["content"] or ""
+         if s.llm_provider == "ollama":
+             if not s.ollama_model:
+                 raise LLMError("OLLAMA_MODEL must be set")
+diff --git a/backend/main.py b/backend/main.py
+index 16a8fe9..5c07c5b 100644
+--- a/backend/main.py
++++ b/backend/main.py
+@@ -173,11 +173,11 @@ def llm_check():
+ def tools_check():
+     t = time.time()
+     try:
+-        r = search.web_search("project management software")
+-        return {"ok": bool(r), "results": len(r), "latency_ms": int((time.time() - t) * 1000), "first": r[0].url if r else None,
+-                "error": None if r else "Search returned no results (blocked or markup changed)"}
++        used, r = search.search_with_provider("project management software")
++        return {"ok": bool(r), "provider": used, "results": len(r), "latency_ms": int((time.time() - t) * 1000),
++                "first": r[0].url if r else None, "error": None if r else "Search returned no results"}
+     except search.SearchError as e:
+-        return {"ok": False, "error": str(e)}
++        return {"ok": False, "provider": search.active_provider(), "error": str(e)}
+ 
+ def _validation_view(db, pid, weights=None):
+     data = _stage(db, pid, "validation").data["assessments"]
+diff --git a/backend/tests/test_llm.py b/backend/tests/test_llm.py
+new file mode 100644
+index 0000000..e420f20
+--- /dev/null
++++ b/backend/tests/test_llm.py
+@@ -0,0 +1,31 @@
++import httpx, pytest
++from backend import llm
++from backend.config import Settings
++
++REQ = httpx.Request("POST", "https://x")
++def resp(code, **kw): return httpx.Response(code, request=REQ, **kw)
++
++@pytest.fixture(autouse=True)
++def groq_env(monkeypatch):
++    monkeypatch.setattr(llm, "get_settings", lambda: Settings(llm_provider="groq", groq_api_key="k", groq_model="old-model"))
++
++def test_404_shows_groq_message_and_available_models(monkeypatch):
++    monkeypatch.setattr(httpx, "post", lambda *a, **k: resp(404, json={"error": {"message": "The model `old-model` does not exist"}}))
++    monkeypatch.setattr(httpx, "get", lambda *a, **k: resp(200, json={"data": [{"id": "openai/gpt-oss-20b"}, {"id": "openai/gpt-oss-120b"}]}))
++    with pytest.raises(llm.LLMError) as e:
++        llm.complete("s", "u")
++    m = str(e.value)
++    assert "old-model" in m and "openai/gpt-oss-20b" in m and "GROQ_MODEL" in m
++
++def test_json_mode_rejected_falls_back_without_it(monkeypatch):
++    calls = []
++    def post(url, headers, json, timeout):
++        calls.append("response_format" in json)
++        return resp(400, text="response_format not supported") if json.get("response_format") else resp(200, json={"choices": [{"message": {"content": "{}"}}]})
++    monkeypatch.setattr(httpx, "post", post)
++    assert llm.complete("s", "u") == "{}" and calls == [True, False]
++
++def test_rate_limit_message(monkeypatch):
++    monkeypatch.setattr(httpx, "post", lambda *a, **k: resp(429))
++    with pytest.raises(llm.LLMError, match="Rate limited"):
++        llm.complete("s", "u")
+diff --git a/backend/tests/test_research.py b/backend/tests/test_research.py
+index c3643dc..c2c4134 100644
+--- a/backend/tests/test_research.py
++++ b/backend/tests/test_research.py
+@@ -44,7 +44,7 @@ def test_search_retries_then_fails(monkeypatch):
+     calls = []
+     t = httpx.MockTransport(lambda r: (calls.append(1), httpx.Response(429))[1])
+     with pytest.raises(search.SearchError):
+-        search.web_search("q", transport=t)
++        search.web_search("q", transport=t, provider="duckduckgo")
+     assert len(calls) == 3
+ 
+ PAGE = "Acme Tutor is an online tutoring marketplace for students. Plans start at $19 per month for students."
+diff --git a/backend/tests/test_search_providers.py b/backend/tests/test_search_providers.py
+new file mode 100644
+index 0000000..08e580e
+--- /dev/null
++++ b/backend/tests/test_search_providers.py
+@@ -0,0 +1,73 @@
++import json, httpx, pytest
++from backend.tools import search
++from backend.config import Settings
++
++def use(monkeypatch, **kw):
++    kw.setdefault("tavily_api_key", ""); kw.setdefault("serper_api_key", "")
++    monkeypatch.setattr(search, "get_settings", lambda: Settings(**kw))
++
++TAV = {"results": [{"title": "A", "url": "https://www.a.com/x?utm_source=z", "content": "s"}, {"title": "dup", "url": "https://a.com/x/", "content": ""},
++                   {"title": "bad", "url": "javascript:alert(1)", "content": ""}, {"title": "B", "url": "https://b.io", "content": "b"}]}
++SER = {"organic": [{"title": "S1", "link": "https://s1.com", "snippet": "x"}, {"title": "S1dup", "link": "https://www.s1.com/", "snippet": ""},
++                   {"title": "S2", "link": "https://s2.com", "snippet": "y"}]}
++
++def router(tav=(200, TAV), ser=(200, SER), seen=None):
++    def h(req):
++        host = req.url.host
++        if seen is not None: seen.append((host, dict(req.headers), json.loads(req.content)))
++        code, body = tav if host == "api.tavily.com" else ser
++        return httpx.Response(code, json=body)
++    return httpx.MockTransport(h)
++
++def test_tavily_parses_dedupes_and_sends_auth(monkeypatch):
++    use(monkeypatch, tavily_api_key="tvly-x"); seen = []
++    prov, r = search.search_with_provider("q", transport=router(seen=seen))
++    assert prov == "tavily" and [x.url for x in r] == ["https://www.a.com/x?utm_source=z", "https://b.io"]
++    assert seen[0][1]["authorization"] == "Bearer tvly-x" and seen[0][2]["search_depth"] == "basic"
++
++def test_serper_parses_dedupes_and_sends_key(monkeypatch):
++    use(monkeypatch, serper_api_key="sk"); seen = []
++    prov, r = search.search_with_provider("q", transport=router(seen=seen))
++    assert prov == "serper" and [x.url for x in r] == ["https://s1.com", "https://s2.com"]
++    assert seen[0][1]["x-api-key"] == "sk" and seen[0][2] == {"q": "q", "num": 8}
++
++@pytest.mark.parametrize("code", [401, 429, 432, 500])
++def test_tavily_failure_falls_back_to_serper(monkeypatch, code):
++    use(monkeypatch, tavily_api_key="t", serper_api_key="s")
++    prov, r = search.search_with_provider("q", transport=router(tav=(code, {"detail": "x"})))
++    assert prov == "serper" and len(r) == 2
++
++def test_tavily_empty_falls_back_to_serper(monkeypatch):
++    use(monkeypatch, tavily_api_key="t", serper_api_key="s")
++    assert search.search_with_provider("q", transport=router(tav=(200, {"results": []})))[0] == "serper"
++
++def test_both_fail_reports_both_reasons(monkeypatch):
++    use(monkeypatch, tavily_api_key="t", serper_api_key="s")
++    with pytest.raises(search.SearchError) as e:
++        search.search_with_provider("q", transport=router(tav=(401, {}), ser=(400, {"message": "Not enough credits"})))
++    m = str(e.value)
++    assert "tavily" in m and "rejected the API key" in m and "serper" in m and "Not enough credits" in m
++
++def test_all_empty_returns_empty_not_error(monkeypatch):
++    use(monkeypatch, tavily_api_key="t", serper_api_key="s")
++    assert search.search_with_provider("q", transport=router(tav=(200, {"results": []}), ser=(200, {"organic": []}))) == ("tavily", [])
++
++def test_unconfigured_providers_are_skipped_and_none_configured_is_clear(monkeypatch):
++    use(monkeypatch, serper_api_key="s")
++    assert search.active_provider() == "serper"
++    assert search.search_with_provider("q", transport=router())[0] == "serper"
++    use(monkeypatch)
++    assert search.active_provider() == "none"
++    with pytest.raises(search.SearchError, match="No search provider configured"):
++        search.search_with_provider("q")
++
++def test_order_setting_and_unknown_provider(monkeypatch):
++    use(monkeypatch, tavily_api_key="t", serper_api_key="s", search_providers="serper,tavily")
++    assert search.search_with_provider("q", transport=router())[0] == "serper"
++    with pytest.raises(search.SearchError, match="Unknown"):
++        search.search_with_provider("q", provider="bing")
++
++def test_explicit_provider_without_key_errors(monkeypatch):
++    use(monkeypatch)
++    with pytest.raises(search.SearchError, match="TAVILY_API_KEY"):
++        search.search_with_provider("q", provider="tavily")
+diff --git a/backend/tools/search.py b/backend/tools/search.py
+index 6e11915..db25f26 100644
+--- a/backend/tools/search.py
++++ b/backend/tools/search.py
+@@ -3,6 +3,7 @@ from dataclasses import dataclass
+ from urllib.parse import urlparse, parse_qs, unquote, urlunparse, urlencode
+ import httpx
+ from bs4 import BeautifulSoup
++from backend.config import get_settings
+ 
+ class SearchError(Exception):
+     pass
+@@ -43,8 +44,8 @@ def parse_results(html: str, max_results: int) -> list[SearchResult]:
+             break
+     return out
+ 
+-def web_search(query: str, max_results: int = 8, transport=None, attempts: int = 3) -> list[SearchResult]:
+-    """DuckDuckGo HTML endpoint (no key). Fragile by nature: may rate-limit or change markup."""
++def _ddg_search(query: str, max_results: int = 8, transport=None, attempts: int = 3) -> list[SearchResult]:
++    """DuckDuckGo HTML endpoint (no key). Fragile: it often answers HTTP 202 (bot challenge) or changes markup."""
+     with httpx.Client(timeout=15, transport=transport, headers={"User-Agent": "Mozilla/5.0 FounderPilotBot/0.1"}) as c:
+         for n in range(attempts):
+             try:
+@@ -61,3 +62,107 @@ def web_search(query: str, max_results: int = 8, transport=None, attempts: int =
+                 raise SearchError(f"search HTTP {r.status_code}")
+             return parse_results(r.text, max_results)
+     raise SearchError("search failed")
++
++
++def _tavily_search(query: str, max_results: int = 8, transport=None) -> list[SearchResult]:
++    """Tavily Search API (basic depth = 1 credit per call). Only supplies URLs; pages are still fetched and quote-verified by us."""
++    key = get_settings().tavily_api_key
++    if not key:
++        raise SearchError("TAVILY_API_KEY is not set")
++    try:
++        with httpx.Client(timeout=25, transport=transport) as c:
++            r = c.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {key}"},
++                       json={"query": query, "max_results": min(max_results, 10), "search_depth": "basic"})
++    except httpx.HTTPError as e:
++        raise SearchError(f"Tavily request failed: {e}")
++    if r.status_code == 401:
++        raise SearchError("Tavily rejected the API key (HTTP 401). Check TAVILY_API_KEY.")
++    if r.status_code in (429, 432, 433):
++        raise SearchError(f"Tavily rate or plan limit reached (HTTP {r.status_code}). Check your Tavily dashboard.")
++    if r.status_code != 200:
++        try:
++            detail = r.json().get("detail", r.text[:200])
++        except Exception:
++            detail = r.text[:200]
++        raise SearchError(f"Tavily HTTP {r.status_code}: {detail}")
++    out, seen = [], set()
++    for item in r.json().get("results", []):
++        url = item.get("url", "")
++        key_ = normalize_url(url) if url else ""
++        if not url.startswith(("http://", "https://")) or key_ in seen:
++            continue
++        seen.add(key_)
++        out.append(SearchResult(item.get("title") or url, url, (item.get("content") or "")[:300]))
++    return out
++
++def _serper_search(query: str, max_results: int = 8, transport=None) -> list[SearchResult]:
++    """Serper.dev (Google results). Only supplies URLs; pages are still fetched and quote-verified by us."""
++    key = get_settings().serper_api_key
++    if not key:
++        raise SearchError("SERPER_API_KEY is not set")
++    try:
++        with httpx.Client(timeout=20, transport=transport) as c:
++            r = c.post("https://google.serper.dev/search", headers={"X-API-KEY": key, "Content-Type": "application/json"},
++                       json={"q": query, "num": min(max_results, 10)})
++    except httpx.HTTPError as e:
++        raise SearchError(f"Serper request failed: {e}")
++    if r.status_code in (401, 403):
++        raise SearchError(f"Serper rejected the API key (HTTP {r.status_code}). Check SERPER_API_KEY.")
++    if r.status_code == 429:
++        raise SearchError("Serper rate limit reached (HTTP 429)")
++    if r.status_code != 200:
++        try:
++            detail = r.json().get("message", r.text[:200])
++        except Exception:
++            detail = r.text[:200]
++        raise SearchError(f"Serper HTTP {r.status_code}: {detail}")
++    out, seen = [], set()
++    for item in r.json().get("organic", []):
++        url = item.get("link", "")
++        k = normalize_url(url) if url else ""
++        if not url.startswith(("http://", "https://")) or k in seen:
++            continue
++        seen.add(k)
++        out.append(SearchResult(item.get("title") or url, url, (item.get("snippet") or "")[:300]))
++    return out
++
++def _ddg(query, max_results=8, transport=None):
++    return _ddg_search(query, max_results, transport)
++
++PROVIDERS = {"tavily": _tavily_search, "serper": _serper_search, "duckduckgo": _ddg}
++
++def _configured(name: str) -> bool:
++    s = get_settings()
++    return {"tavily": bool(s.tavily_api_key), "serper": bool(s.serper_api_key), "duckduckgo": True}.get(name, False)
++
++def _order() -> list[str]:
++    return [n.strip().lower() for n in get_settings().search_providers.split(",") if n.strip()]
++
++def active_provider() -> str:
++    """First configured provider in SEARCH_PROVIDERS order, or 'none'."""
++    return next((n for n in _order() if _configured(n)), "none")
++
++def search_with_provider(query: str, max_results: int = 8, transport=None, provider: str | None = None) -> tuple[str, list[SearchResult]]:
++    """Try providers in order. A provider error or an empty result falls through to the next. Returns (provider_used, results)."""
++    names = [provider] if provider else [n for n in _order() if _configured(n)]
++    for n in names:
++        if n not in PROVIDERS:
++            raise SearchError(f"Unknown search provider '{n}' (use tavily, serper or duckduckgo)")
++    if not names:
++        raise SearchError("No search provider configured. Set TAVILY_API_KEY (preferred) and/or SERPER_API_KEY.")
++    errors = []
++    for n in names:
++        try:
++            res = PROVIDERS[n](query, max_results, transport)
++        except SearchError as e:
++            errors.append(f"{n}: {e}")
++            continue
++        if res:
++            return n, res
++        errors.append(f"{n}: no results")
++    if all(e.endswith("no results") for e in errors):
++        return names[0], []
++    raise SearchError(" | ".join(errors))
++
++def web_search(query: str, max_results: int = 8, transport=None, provider: str | None = None) -> list[SearchResult]:
++    return search_with_provider(query, max_results, transport, provider)[1]
+diff --git a/frontend/components/SystemCheck.tsx b/frontend/components/SystemCheck.tsx
+index 49d68cd..3f829ee 100644
+--- a/frontend/components/SystemCheck.tsx
++++ b/frontend/components/SystemCheck.tsx
+@@ -10,7 +10,7 @@ function Row({ title, c }: { title: string; c: Check | null }) {
+   return (<div className="flex items-start gap-2 text-sm">
+     {c.ok ? <CheckCircle2 className="h-5 w-5 text-emerald-600" /> : <XCircle className="h-5 w-5 text-red-600" />}
+     <div><div className="font-medium">{title}: {c.ok ? "working" : "failed"}</div>
+-      <div className="text-slate-600">{c.provider && `${c.provider} / ${c.model || "(no model set)"} · `}{c.latency_ms !== undefined && `${c.latency_ms} ms`}{c.results !== undefined && ` · ${c.results} results`}</div>
++      <div className="text-slate-600">{c.provider && `${c.provider}${c.model !== undefined ? ` / ${c.model || "(no model set)"}` : ""} · `}{c.latency_ms !== undefined && `${c.latency_ms} ms`}{c.results !== undefined && ` · ${c.results} results`}</div>
+       {c.sample && <code className="text-xs text-slate-500">{c.sample}</code>}
+       {c.error && <div className="text-red-700">{c.error}</div>}</div></div>);
+ }
+diff --git a/frontend/next-env.d.ts b/frontend/next-env.d.ts
+deleted file mode 100644
+index 40c3d68..0000000
+--- a/frontend/next-env.d.ts
++++ /dev/null
+@@ -1,5 +0,0 @@
+-/// <reference types="next" />
+-/// <reference types="next/image-types/global" />
+-
+-// NOTE: This file should not be edited
+-// see https://nextjs.org/docs/app/building-your-application/configuring/typescript for more information.
+-- 
+2.43.0
+
