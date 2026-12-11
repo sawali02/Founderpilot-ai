@@ -3,21 +3,21 @@
 import { useState } from "react";
 import { Activity, Building2, CheckCircle2, Link2, Search } from "lucide-react";
 import type { Research } from "@/types";
-import { Badge, Card, H, List, SectionNav, SectionTitle, SourceLink, Stat } from "./ui";
+import { Badge, Card, H, List, SectionNav, SectionTitle, SourceLink, Stat, Spinner } from "./ui";
 
 const tabs = ["Findings", "Competitors", "Sources", "Search activity"] as const;
 
-export function ResearchTimeline({ status }: { status: string }) {
+function ResearchTimeline({ status, item }: { status: string; item?: Research }) {
   const active = status === "running_research", failed = status === "research_failed";
-  return <Card>
+  return <aside className="research-rail">
     <SectionTitle icon={Activity} title="Workflow activity" />
-    <ol className="space-y-3 border-l border-indigo-200 pl-4 text-sm" aria-label="Research workflow">
-      <li className="flex flex-wrap items-center gap-2"><CheckCircle2 size={16} className="text-emerald-600" /> Founder approved the shortlist</li>
-      <li className="flex flex-wrap items-center gap-2"><Search size={16} className="text-accent" /> Market research and validation
-        <Badge tone={active ? "indigo" : failed ? "red" : "green"} dot>{active ? "Running" : failed ? "Interrupted" : "Results saved"}</Badge></li>
+    <ol className="research-track" aria-label="Research workflow">
+      <li><CheckCircle2 size={17} /><div><strong>Shortlist approved</strong><p>Founder checkpoint complete</p></div></li>
+      <li data-active={active}><Search size={17} /><div><strong>Research & validation</strong><p>{active ? "Running" : failed ? "Interrupted" : "Complete"}</p></div></li>
+      <li><Link2 size={17} /><div><strong>Evidence review</strong><p>{item ? "Results available" : "Awaiting saved evidence"}</p></div></li>
     </ol>
-    {active && <p className="mt-3 text-xs text-slate-500">The backend reports research and validation as a single running stage.</p>}
-  </Card>;
+    {item && <details className="recorded-search"><summary>Search activity · {item.iterations} rounds</summary><List items={item.queries_used} /></details>}
+  </aside>;
 }
 
 function CompetitorCards({ item }: { item: Research }) {
@@ -74,27 +74,39 @@ export function Sources({ items }: { items: Research[] }) {
   </details>)}</div>;
 }
 
-export default function ResearchDashboard({ items }: { items: Research[] }) {
+export default function ResearchDashboard({ items, status }: { items: Research[]; status: string }) {
   const [id, setId] = useState<number | null>(null);
   const [tab, select] = useState<typeof tabs[number]>("Findings");
   const item = items.find(r => r.idea_id === id) ?? items[0];
-  if (!item) return <Card><SectionTitle icon={Search} title="Research unavailable">Saved findings appear here after research and validation finish.</SectionTitle></Card>;
-  const verified = item.sources.filter(s => s.verification_status === "fetched_verified").length;
-  const supported = item.claims.filter(c => c.status === "source_supported").length;
-  return <div className="space-y-4">
-    {items.length > 1 && <label className="block text-sm">Researched solution<select className="field max-w-sm" value={item.idea_id} onChange={e => setId(Number(e.target.value))}>{items.map(r => <option key={r.idea_id} value={r.idea_id}>{r.idea_title}</option>)}</select></label>}
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <Stat label="Verified competitors" value={item.competitors.length} accent /><Stat label="Source-supported claims" value={`${supported}/${item.claims.length}`} />
-      <Stat label="Pages verified" value={`${verified}/${item.sources.length}`} /><Stat label="Research time" value={`${item.duration_seconds}s`} hint={`${item.iterations} search rounds`} />
+  const verified = item?.sources.filter(s => s.verification_status === "fetched_verified").length ?? 0;
+  const supported = item?.claims.filter(c => c.status === "source_supported").length ?? 0;
+  return <div className="research-command">
+    <ResearchTimeline status={status} item={item} />
+    <div className="min-w-0 space-y-3">
+      <div className="research-heading">
+        {item ? <><p className="launch-kicker">Market discovery</p><h3>{item.idea_title}</h3>
+          {items.length > 1 && <label className="block text-sm">Researched solution<select className="field" value={item.idea_id} onChange={e => setId(Number(e.target.value))}>{items.map(r => <option key={r.idea_id} value={r.idea_id}>{r.idea_title}</option>)}</select></label>}</> :
+          <><h3>{status === "running_research" ? "Research in progress" : "Research unavailable"}</h3><p className="text-sm text-slate-600">Findings appear when the backend saves them.</p></>}
+      </div>
+      {status === "running_research" && <Spinner label="Research and validation are running" />}
+      {item && <>
+        <div className="grid grid-cols-2 gap-2"><Stat label="Verified competitors" value={item.competitors.length} accent /><Stat label="Research time" value={`${item.duration_seconds}s`} hint={`${item.iterations} search rounds`} /></div>
+        <SectionNav items={tabs} active={tab} select={select} label="Research sections" />
+        <Card className="stage-enter" key={tab}>
+          {tab === "Findings" && <><SectionTitle title="Claims and evidence" /><EvidenceCards items={[item]} /></>}
+          {tab === "Competitors" && <><SectionTitle icon={Building2} title="Verified competitors">Quotes and pricing are checked against fetched pages. Features, strengths, and weaknesses are AI analysis.</SectionTitle><CompetitorCards item={item} /><details className="mt-4"><summary>Compare competitors</summary><div className="mt-2"><CompetitorMatrix items={[item]} /></div></details></>}
+          {tab === "Sources" && <><SectionTitle icon={Link2} title="Research sources" /><Sources items={[item]} /></>}
+          {tab === "Search activity" && <><SectionTitle icon={Activity} title="Recorded search activity">Completed {new Date(item.created_at).toLocaleString()}</SectionTitle>
+            <details open><summary className="mb-2 font-medium text-accent">Queries used</summary><List items={item.queries_used} /></details>
+            <div className="mt-5 grid gap-4 md:grid-cols-2"><div><H>Missing evidence</H><List items={item.missing_information} tone="amber" /></div><div><H>Research failures</H><List items={item.failures} tone="red" /></div></div></>}
+        </Card>
+      </>}
     </div>
-    <SectionNav items={tabs} active={tab} select={select} label="Research sections" />
-    <Card className="stage-enter" key={tab}>
-      {tab === "Findings" && <><SectionTitle title="Claims and evidence" /><EvidenceCards items={[item]} /></>}
-      {tab === "Competitors" && <><SectionTitle icon={Building2} title="Verified competitors">Competitor quotes and pricing are checked against fetched pages. Features, strengths, and weaknesses are AI analysis.</SectionTitle><CompetitorCards item={item} /></>}
-      {tab === "Sources" && <><SectionTitle icon={Link2} title="Research sources" /><Sources items={[item]} /></>}
-      {tab === "Search activity" && <><SectionTitle icon={Activity} title="Recorded search activity">Completed {new Date(item.created_at).toLocaleString()}</SectionTitle>
-        <details open><summary className="mb-2 font-medium text-accent">Queries used</summary><List items={item.queries_used} /></details>
-        <div className="mt-5 grid gap-4 md:grid-cols-2"><div><H>Missing evidence</H><List items={item.missing_information} tone="amber" /></div><div><H>Research failures</H><List items={item.failures} tone="red" /></div></div></>}
-    </Card>
+    <aside className="research-inspector"><SectionTitle icon={Link2} title="Evidence desk" />
+      {item ? <><div className="grid gap-2"><Stat label="Source-supported claims" value={`${supported}/${item.claims.length}`} /><Stat label="Pages verified" value={`${verified}/${item.sources.length}`} /></div>
+        <div className="mt-4"><H>Source references</H><Sources items={[item]} /></div>
+        {!!item.missing_information.length && <div className="mt-4"><H>Evidence gaps</H><List items={item.missing_information} tone="amber" /></div>}</> :
+        <p className="text-sm text-slate-600">Source references will appear with saved findings.</p>}
+    </aside>
   </div>;
 }

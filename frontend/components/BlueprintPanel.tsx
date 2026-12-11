@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Layers, Cpu, Calculator, Map as MapIcon, Users, TrendingUp, Printer, Info } from "lucide-react";
+import BudgetScenario from "./BudgetScenario";
 import { api } from "@/lib/api";
 import type { BlueprintData, BudgetAssumptions } from "@/types";
 import { Badge, Button, Card, ErrorBox, H, List, SectionTitle, SectionNav, Spinner, Stat } from "./ui";
@@ -11,12 +12,13 @@ const FIELDS: [keyof BudgetAssumptions, string][] = [["hours_per_person_per_week
 
 const tabs = ["Product overview", "Core features", "Tech stack", "Roadmap", "Budget", "Experiments", "Risks & assumptions"] as const;
 
-type PlanningNotes = { features: string[]; experiments: Record<string, string> };
+const experimentFields = ["Hypothesis", "Audience", "Effort", "Next steps"] as const;
+type PlanningNotes = { features: string[]; experiments: Record<string, string>; experimentDetails?: Record<string, Partial<Record<typeof experimentFields[number], string>>> };
 const blankNotes: PlanningNotes = { features: [], experiments: {} };
 
 function FeatureSelector({ title, items, selected, toggle }: { title: string; items: string[]; selected?: string[]; toggle?: (value: string) => void }) {
   return <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-    <H>{title}</H>
+    <div className="flex justify-between gap-2"><H>{title}</H><Badge>{items.length}</Badge></div>
     {toggle && items.length ? <div className="space-y-2">{items.map((item, i) => <label key={i} className="flex items-start gap-2 rounded-lg border border-slate-200 p-2 text-sm">
       <input className="mt-1 shrink-0" type="checkbox" checked={selected?.includes(item) ?? false} onChange={() => toggle(item)} />{item}
     </label>)}</div> : <List items={items} />}
@@ -59,26 +61,30 @@ export default function BlueprintPanel({ projectId }: { projectId: number }) {
     setSaving(true); setErr(null); setBudgetSaved(false);
     try { setD(await api.setBudget(projectId, a)); setBudgetSaved(true); } catch (e) { setErr((e as Error).message); } finally { setSaving(false); }
   }
-  return (<div className="space-y-5">
-    <div className="no-print flex flex-wrap items-center justify-between gap-3">
-      <SectionNav items={tabs} active={tab} select={select} label="Blueprint sections" />
+  return (<div className="blueprint-studio">
+    <aside className="studio-index no-print">
+      <H>Build plan</H><SectionNav items={tabs} active={tab} select={select} label="Blueprint sections" />
       <Button variant="secondary" onClick={() => window.print()}><Printer className="h-4 w-4" />Print / save as PDF</Button>
-    </div>
+    </aside>
+    <div className="studio-content min-w-0">
     <div className="print-section stage-enter" hidden={tab !== "Product overview"}>
-    <div className="rounded-2xl bg-gradient-to-br from-indigo-600 to-indigo-800 p-8 text-white shadow-lift">
-      <div className="text-xs font-semibold uppercase tracking-wider text-violet-200">MVP blueprint · Problem and solution</div>
+    <div className="studio-overview rounded-2xl border border-slate-200 bg-panel p-5 sm:p-7">
+      <div className="text-xs font-semibold uppercase tracking-wider text-accent">MVP blueprint · Problem and solution</div>
       <p className="mt-3 max-w-3xl font-display text-2xl leading-snug">{b.value_proposition}</p>
       <div className="mt-6 grid gap-4 text-sm md:grid-cols-2">
-        <div className="rounded-xl bg-white/10 p-4"><div className="text-xs font-semibold uppercase tracking-wider text-violet-200">Problem</div><p className="mt-1 leading-relaxed">{b.problem}</p></div>
-        <div className="rounded-xl bg-white/10 p-4"><div className="text-xs font-semibold uppercase tracking-wider text-violet-200">Target customer</div><p className="mt-1 leading-relaxed">{b.target_audience}</p></div>
+        <div className="rounded-xl bg-slate-50 p-4"><div className="text-xs font-semibold uppercase tracking-wider text-accent">Problem</div><p className="mt-1 leading-relaxed">{b.problem}</p></div>
+        <div className="rounded-xl bg-slate-50 p-4"><div className="text-xs font-semibold uppercase tracking-wider text-accent">Target customer</div><p className="mt-1 leading-relaxed">{b.target_audience}</p></div>
       </div>
-      {b.customer_segments.length > 0 && <div className="mt-4 flex flex-wrap gap-2"><span className="text-xs font-semibold uppercase tracking-wider text-violet-200">Segments</span>
-        {b.customer_segments.map((s) => <span key={s} className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs text-white">{s}</span>)}</div>}
+      {b.customer_segments.length > 0 && <div className="mt-4 flex flex-wrap gap-2"><span className="text-xs font-semibold uppercase tracking-wider text-accent">Segments</span>
+        {b.customer_segments.map((s) => <span key={s} className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs text-accent">{s}</span>)}</div>}
     </div>
 
+    <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">{[
+      ["Core features", b.must_have.length], ["Roadmap", b.roadmap.length], ["Budget", money(bud.total)], ["Experiments", b.experiments.length],
+    ].map(([label, value]) => <button className="studio-summary no-print" key={label} type="button" onClick={() => select(label as typeof tabs[number])}><span>{label}</span><strong>{value}</strong></button>)}</div>
     </div>
     <div className="print-section stage-enter" hidden={tab !== "Core features"}><Card><SectionTitle icon={Layers} title="Feature priorities">Choose optional features for your local scope checklist. The server budget uses roadmap length, team size, and the assumptions you enter.</SectionTitle>
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="feature-board">
         <FeatureSelector title="Must have" items={b.must_have} />
         <FeatureSelector title="Should have" items={b.should_have} selected={notes.features} toggle={item => updateNotes({ ...notes, features: notes.features.includes(item) ? notes.features.filter(value => value !== item) : [...notes.features, item] })} />
         <FeatureSelector title="Future" items={b.future} /><FeatureSelector title="Excluded from MVP" items={b.excluded} />
@@ -112,6 +118,7 @@ export default function BlueprintPanel({ projectId }: { projectId: number }) {
           <p className="text-xs text-slate-500" role="status">{budgetSaved ? "Budget assumptions saved." : budgetDirty ? "Showing the last saved estimate." : ""}</p></div>
       </form>
       <p className="mt-4 text-xs text-slate-500">{bud.basis}</p>
+      <BudgetScenario budget={bud} hourlyRate={d.budget_assumptions.hourly_rate} contingencyPct={d.budget_assumptions.contingency_pct} selected={b.should_have.filter(feature => notes.features.includes(feature))} />
     </Card>
     </div>
     <div className="print-section stage-enter" hidden={tab !== "Roadmap"}><Card><SectionTitle icon={MapIcon} title="Development roadmap">{b.roadmap.length} week{b.roadmap.length === 1 ? "" : "s"}</SectionTitle>
@@ -134,6 +141,13 @@ export default function BlueprintPanel({ projectId }: { projectId: number }) {
         <div><H>Experiments</H>{!b.experiments.length && <List items={[]} />}<ul className="space-y-3">{b.experiments.map((e, i) => <li key={i} className="rounded-xl border border-slate-200 p-4 text-sm">
           <b className="text-slate-900">{e.name}</b><p className="mt-1 text-slate-600">{e.method}</p>
           <p className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800"><b className="font-medium">Success:</b> {e.success_criteria}</p>
+          <details className="no-print mt-3 rounded-lg border border-slate-200 p-2">
+            <summary className="text-sm font-medium text-accent">Add experiment details</summary>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">{experimentFields.map(field => <label key={field} className="text-xs">{field}<input className="field" maxLength={500}
+              value={notes.experimentDetails?.[i]?.[field] ?? ""}
+              onChange={event => updateNotes({ ...notes, experimentDetails: { ...notes.experimentDetails, [i]: { ...notes.experimentDetails?.[i], [field]: event.target.value } } })} />
+            </label>)}</div>
+          </details>
           <label className="no-print mt-3 block text-xs text-slate-600">Status on this device
             <select className="field" value={notes.experiments[i] ?? "Planned"} onChange={event => updateNotes({ ...notes, experiments: { ...notes.experiments, [i]: event.target.value } })}>
               <option>Planned</option><option>In progress</option><option>Completed</option>
@@ -146,6 +160,7 @@ export default function BlueprintPanel({ projectId }: { projectId: number }) {
         <div className="rounded-xl bg-slate-50/70 p-4 ring-1 ring-inset ring-slate-200/70"><H>Acquisition channels</H><List items={b.acquisition_channels} tone="indigo" /></div>
         <div className="rounded-xl bg-slate-50/70 p-4 ring-1 ring-inset ring-slate-200/70"><H>Business risks</H><List items={b.business_risks} tone="red" /></div></div></Card>
 
+    </div>
     </div>
   </div>);
 }

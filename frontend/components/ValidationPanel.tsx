@@ -5,6 +5,7 @@ import { AlertTriangle, Flag, SlidersHorizontal, Swords, Trophy } from "lucide-r
 import { api } from "@/lib/api";
 import type { Idea, Research, ValidationView } from "@/types";
 import { Badge, Button, Card, ErrorBox, H, List, SectionNav, SectionTitle, SourceLink, Spinner } from "./ui";
+import CriteriaChart from "./CriteriaChart";
 import { CompetitorMatrix, EvidenceCards, Sources } from "./ResearchDashboard";
 
 export interface Decision { idea_id: number; reasoning: string; constraints: string; modified_description: string }
@@ -49,20 +50,21 @@ export default function ValidationPanel({ projectId, ideas, research, canDecide,
     <SectionNav items={tabs} active={tab} select={select} label="Validation sections" />
     <div className="stage-enter space-y-4" key={tab}>
       {tab === "Overview" && <>
-        <div className="grid gap-4 xl:grid-cols-2">
+        <CriteriaChart view={original} />
+        <div className={`grid gap-4 ${custom ? "xl:grid-cols-2" : ""}`}>
           <Card><SectionTitle icon={Trophy} title="Original ranking">The backend combines six preliminary assessments using its default weights.</SectionTitle>
             <ol className="space-y-4">{original.ranking.map(r => <li key={r.idea_id}><p className="font-medium">{r.title}</p><ScoreCard label={r.title} score={r.weighted_score} /><p className="text-xs text-slate-500">{r.evidence_backed_criteria}/{r.total_criteria} criteria evidence-backed</p></li>)}</ol>
           </Card>
           {custom && <Card><SectionTitle icon={SlidersHorizontal} title="Your adjusted ranking">Calculated by the backend using the last applied custom weights.</SectionTitle>
             <ol className="space-y-4">{custom.ranking.map(r => <li key={r.idea_id}><p className="font-medium">{r.title}</p><ScoreCard label={r.title} score={r.weighted_score} /></li>)}</ol></Card>}
         </div>
-        <div className="grid gap-4 xl:grid-cols-3">{original.assessments.map(a => {
+        <div className="opportunity-ledger"><h3 className="mb-3 text-lg font-semibold">Opportunity overview</h3>{original.assessments.map(a => {
           const idea = ideas.find(i => i.id === a.idea_id);
-          return <Card key={a.idea_id}><SectionTitle title={a.title}>{idea?.description}</SectionTitle>
+          return <article key={a.idea_id}><SectionTitle title={a.title}>{idea?.description}</SectionTitle>
             {idea?.target_audience && <p className="mb-3 text-sm text-slate-500">Audience · {idea.target_audience}</p>}
             {!!idea?.pros.length && <><H>Potential advantages</H><List items={idea.pros} tone="green" /></>}
             {a.note && <p className="mt-3 text-sm text-slate-600">{a.note}</p>}
-          </Card>;
+          </article>;
         })}</div></>}
       {tab === "Competitors" && <Card><SectionTitle title="Competitor comparison">Compare verified pricing and inspect the evidence behind each row.</SectionTitle><CompetitorMatrix items={research} /></Card>}
       {tab === "Evaluation" && <>

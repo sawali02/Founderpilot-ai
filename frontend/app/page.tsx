@@ -1,42 +1,38 @@
 import Link from "next/link";
-import { ArrowDown, ArrowRight, ClipboardCheck, Fingerprint, ScanSearch, Shapes, Sparkles } from "lucide-react";
+import { ArrowDownRight, ArrowRight, FileCheck2, ScanSearch, Waypoints } from "lucide-react";
 import SystemCheck from "@/components/SystemCheck";
 import WorkflowDemo from "@/components/WorkflowDemo";
+import Reveal from "@/components/Reveal";
 
-const features = [
-  { icon: ScanSearch, title: "Research with sources", description: "Follow claims back to quotes on fetched pages and see where evidence is missing." },
-  { icon: Shapes, title: "Explore your options", description: "Compare solution directions before investing time in market research." },
-  { icon: Fingerprint, title: "Own the decision", description: "You approve the shortlist and decide which solution becomes the MVP." },
-  { icon: ClipboardCheck, title: "Know what to build", description: "Work from a scoped blueprint with milestones, a budget, and customer experiments." },
-];
+const journey = ["Define the problem", "Explore solutions", "Research competitors", "Validate & decide", "Build your blueprint"];
 
 export default function Home() {
-  return <>
-    <section className="hero">
-      <div className="hero-aura" aria-hidden="true" />
-      <div className="landing-wrap hero-content">
-        <div className="hero-intro">
-          <span className="eyebrow"><Sparkles size={14} /> AI startup research workspace</span>
-          <h1>From startup idea to<br className="hidden sm:block" /> <span>evidence-backed MVP.</span></h1>
-          <p>Explore solutions, understand competitors, validate assumptions, and turn promising ideas into actionable MVP plans.</p>
-          <div className="hero-actions">
-            <Link className="cta" href="/new">Validate Your Idea <ArrowRight size={17} /></Link>
-            <a className="cta cta-secondary" href="#workflow">See How It Works <ArrowDown size={15} /></a>
-          </div>
-        </div>
-        <WorkflowDemo />
+  return <div className="marketing">
+    <section className="launch-hero landing-wrap">
+      <div className="launch-copy">
+        <p className="launch-kicker"><span /> Startup validation workspace</p>
+        <h1>Your startup idea deserves <em>more than a guess.</em></h1>
+        <p>Explore opportunities, research competitors, validate assumptions, and turn your next big idea into an evidence-backed MVP.</p>
+        <div className="launch-actions"><Link className="cta" href="/new">Validate Your Idea <ArrowRight size={17} /></Link><a className="quiet-link" href="#workflow">Explore the workflow <ArrowDownRight size={16} /></a></div>
       </div>
+      <WorkflowDemo />
     </section>
-    <div className="landing-wrap landing-sections">
-      <section id="capabilities">
-        <h2 className="landing-title">Make the case for what you build.</h2>
-        <p className="landing-copy">One workspace for exploring ideas, collecting evidence, and deciding what to take to market.</p>
-        <div className="capabilities">{features.map(({ icon: Icon, title, description }) => <article key={title}>
-          <span className="stage-icon"><Icon size={20} /></span><h3>{title}</h3><p>{description}</p>
-        </article>)}</div>
-      </section>
+    <section className="journey-band" aria-label="Startup validation journey">
+      <ol className="landing-wrap">{journey.map(title => <li key={title}><span>{title}</span><ArrowRight className="journey-arrow" size={14} /></li>)}</ol>
+    </section>
+    <div className="landing-wrap showcases" id="capabilities">
+      <Reveal className="showcase">
+        <div className="showcase-visual evidence-visual"><div className="sample-document"><ScanSearch size={23} /><span>Source record</span><i /><i /><i /></div>
+          <div className="sample-annotation"><FileCheck2 size={17} /> Source-supported</div><span className="visual-caption">Evidence review · interface illustration</span></div>
+        <div className="showcase-copy"><p className="launch-kicker">Market research</p><h2>Follow the evidence.</h2><p>Open the sources behind competitor findings, see which claims are supported, and identify the gaps you still need to investigate.</p><Link href="/projects" className="quiet-link">Open your workspace <ArrowRight size={16} /></Link></div>
+      </Reveal>
+      <Reveal className="showcase showcase-reverse">
+        <div className="showcase-visual plan-visual"><span className="visual-caption">Blueprint · interface illustration</span>
+          {["Define scope", "Build the prototype", "Test with customers"].map((stage,i) => <div className="sample-milestone" key={stage} style={{ marginInlineStart: `${i * 10}%` }}><Waypoints size={17} /><span>{stage}</span></div>)}</div>
+        <div className="showcase-copy"><p className="launch-kicker">MVP blueprint</p><h2>Turn a decision into a plan.</h2><p>Choose the direction yourself, then scope the features, estimate the budget, and plan the customer experiments that will guide your first release.</p><Link href="/new" className="quiet-link">Start with a project brief <ArrowRight size={16} /></Link></div>
+      </Reveal>
       <section id="system"><SystemCheck /></section>
-      <section className="final-cta"><div><h2>Start with a problem worth solving.</h2><p>Bring an idea and build your first project brief.</p></div><Link className="cta" href="/new">Validate Your Idea <ArrowRight size={17} /></Link></section>
+      <section className="launch-footer"><div><h2>What are you thinking of building?</h2><p>Start with the problem you want to solve.</p></div><Link className="cta" href="/new">Validate Your Idea <ArrowRight size={17} /></Link></section>
     </div>
-  </>;
+  </div>;
 }

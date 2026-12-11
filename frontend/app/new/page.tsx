@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, ClipboardList, Lightbulb, SlidersHorizontal, Users } from "lucide-react";
 import { useForm, type FieldPath } from "react-hook-form";
@@ -52,6 +53,7 @@ export default function NewProject() {
   const [step, setStep] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [createdId, setCreatedId] = useState<number | null>(null);
   const { register, reset, watch, trigger, setValue, handleSubmit, formState: { errors, isSubmitting } } = useForm<Values>({ resolver: zodResolver(schema), defaultValues: defaults });
   useEffect(() => {
     try {
@@ -77,11 +79,13 @@ export default function NewProject() {
   async function continueStep() {
     if (await trigger(fields[step], { shouldFocus: true })) setStep(step + 1);
   }
-  async function submit({ audience, extra_context, ...brief }: Values) {
+  async function submit({ audience, extra_context, ...brief }: Values, launch: boolean) {
     setErr(null);
     try {
       const project = await api.create({ ...brief, currency: brief.currency.toUpperCase(), extra_context: composeContext(audience, extra_context) });
+      setCreatedId(project.id);
       try { localStorage.removeItem(key); } catch { /* Project is already persisted. */ }
+      if (launch) await api.start(project.id);
       router.push(`/projects/${project.id}`);
     } catch (error) { setErr((error as Error).message); }
   }
@@ -94,14 +98,18 @@ export default function NewProject() {
     </label>;
   }
   return <div className="wizard">
-    <aside className="wizard-rail"><p className="eyebrow">New project</p><h1>Project brief</h1>
-      <ol>{steps.map(({ label, icon: Icon }, i) => <li key={label}>
+    <header className="brief-header"><h1>Project brief</h1>
+      <ol aria-label="Brief steps">{steps.map(({ label, icon: Icon }, i) => <li key={label}>
         <button type="button" disabled={i >= step || isSubmitting} aria-current={i === step ? "step" : undefined} onClick={() => setStep(i)}>
-          <span className="stage-icon">{i < step ? <Check size={16} /> : <Icon size={16} />}</span>{label}</button>
+          <span className="stage-icon">{i < step ? <Check size={16} /> : <Icon size={16} />}</span>{label}
+        </button>
       </li>)}</ol>
-      <p className="wizard-note">Your brief guides ideation, market research, and MVP planning.</p>
-    </aside>
-    <form noValidate className="wizard-form" onSubmit={event => { event.preventDefault(); if (step < 3) void continueStep(); else void handleSubmit(submit, invalid => {
+    </header>
+    <form noValidate className="wizard-form" onSubmit={event => { event.preventDefault();
+      if (createdId !== null) return;
+      const submitter = (event.nativeEvent as SubmitEvent).submitter;
+      const launch = submitter?.getAttribute("value") === "launch";
+      if (step < 3) void continueStep(); else void handleSubmit(values => submit(values, launch), invalid => {
       const first = fields.findIndex(group => group.some(name => invalid[name]));
       if (first >= 0) setStep(first);
     })(); }}>
@@ -109,7 +117,7 @@ export default function NewProject() {
       <div className="stage-enter space-y-5" key={step}>
         <div><span className="text-xs font-semibold text-accent">Step {step + 1} of {steps.length}</span><h2 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">{current.title}</h2><p className="mt-2 text-sm text-slate-600">{current.detail}</p></div>
         {step === 0 && <>{input("problem_statement", { rows: 6, maxLength: 4000, placeholder: "Independent cafés struggle to predict daily pastry demand…" })}
-          <div><p className="mb-2 text-xs text-slate-500">Try an example</p><div className="flex flex-wrap gap-2">{examples.map(example => <Button type="button" key={example.label} variant="secondary" size="sm" onClick={() => { setValue("problem_statement", example.problem, { shouldValidate: true }); setValue("audience", example.audience); }}>{example.label}</Button>)}</div></div></>}
+</>}
         {step === 1 && <>{input("audience", { rows: 4, maxLength: 1200, hint: "Optional. Describe a role, situation, or customer segment." })}{input("extra_context", { rows: 3, maxLength: 4000, hint: "Optional. Add useful background or approaches you have already tried." })}</>}
         {step === 2 && <div className="grid gap-4 sm:grid-cols-2">{input("industry")}{input("geography")}{input("budget", { numeric: true, hint: "Leave at zero if you have no budget to enter." })}{input("currency", { maxLength: 3 })}{input("timeline")}{input("team_size", { numeric: true })}{input("technical_expertise", { hint: "For example, comfortable with Python and React." })}</div>}
         {step === 3 && <div className="space-y-3">{fields.map((group, i) => <section className="rounded-xl border border-slate-200 bg-slate-50 p-4" key={steps[i].label}>
@@ -117,8 +125,29 @@ export default function NewProject() {
           <dl className="grid gap-3 sm:grid-cols-2">{group.map(name => <div key={name}><dt className="text-xs text-slate-500">{labels[name]}</dt><dd className="text-sm">{values[name] === "" ? "Unspecified" : String(values[name])}</dd></div>)}</dl></section>)}</div>}
       </div>
       <ErrorBox message={err} />
+      {err && createdId !== null && <Link className="link" href={`/projects/${createdId}`}>Open the saved project and retry ideation</Link>}
       <div className="wizard-actions"><div className="flex items-center gap-3">{step > 0 && <Button type="button" variant="ghost" disabled={isSubmitting} onClick={() => setStep(step - 1)}><ArrowLeft size={16} /> Back</Button>}{saved && <span className="text-xs text-slate-500">Draft saved on this device</span>}</div>
-        <Button type="submit" size="lg" loading={isSubmitting}>{step === 3 ? "Create project" : "Continue"}<ArrowRight size={16} /></Button></div>
+        <div className="flex flex-wrap gap-2">
+          {step === 3 && <Button type="submit" value="launch" disabled={isSubmitting || createdId !== null} variant="secondary">Create &amp; generate ideas</Button>}
+          <Button type="submit" size="lg" disabled={createdId !== null} loading={isSubmitting}>{step === 3 ? "Create project" : "Continue"}<ArrowRight size={16} /></Button>
+        </div></div>
     </form>
+    <aside className="brief-context">
+      <div className="brief-paper">
+        <ClipboardList size={20} className="text-accent" /><h2>Brief preview</h2>
+        <dl>{(["problem_statement", "audience", "timeline", "budget"] as const).map(name => <div key={name}>
+          <dt>{labels[name]}</dt><dd>{name === "budget" ? (Number.isFinite(values.budget) && values.budget > 0 ? `${values.currency} ${values.budget.toLocaleString()}` : "Budget to be determined") : values[name] || "Awaiting input"}</dd>
+        </div>)}</dl>
+      </div>
+      {step === 0 && <div className="brief-examples"><h2>Start with an example</h2>
+        {examples.map(example => <button type="button" key={example.label} aria-pressed={values.problem_statement === example.problem}
+          onClick={() => { setValue("problem_statement", example.problem, { shouldValidate: true }); setValue("audience", example.audience); }}>
+          <Lightbulb size={16} /><span><strong>{example.label}</strong><small>{example.audience}</small></span><ArrowRight size={15} />
+        </button>)}
+      </div>}
+      {step === 1 && <p>Describe the customer who feels the problem most often. You can leave this open if you’re still exploring the audience.</p>}
+      {step === 2 && <div className="brief-examples"><h2>Set an indicative timeline</h2>{["2 weeks", "4 weeks", "8 weeks"].map(timeline => <button type="button" key={timeline} aria-pressed={values.timeline === timeline} onClick={() => setValue("timeline", timeline, { shouldValidate: true })}><SlidersHorizontal size={16} />{timeline}</button>)}</div>}
+      {step === 3 && <p>Create the brief on its own or start ideation now. You’ll approve which solutions go into research.</p>}
+    </aside>
   </div>;
 }
