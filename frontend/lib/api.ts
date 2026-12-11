@@ -21,7 +21,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(API + path, { ...init, headers: { "Content-Type": "application/json" }, cache: "no-store" });
   } catch {
-    throw new ApiError(0, `Cannot reach the backend at ${API}. Is uvicorn running?`);
+    throw new ApiError(0, `Cannot reach the backend at ${API || "the same-origin API proxy"}. Is uvicorn running?`);
   }
   if (!res.ok) {
     let body: { detail?: unknown } = {};

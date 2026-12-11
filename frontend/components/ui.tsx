@@ -7,7 +7,7 @@ export function Button({ variant = "primary", size = "md", loading, className = 
   ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger"; size?: "sm" | "md" | "lg"; loading?: boolean }) {
   const v = {
     primary: "bg-indigo-600 text-white shadow-sm hover:bg-indigo-500 hover:shadow-glow focus-visible:ring-indigo-500/40",
-    secondary: "border border-slate-300 bg-white text-slate-800 shadow-sm hover:border-slate-400 hover:bg-slate-50 focus-visible:ring-slate-400/30",
+    secondary: "border border-slate-300 bg-panel text-slate-800 shadow-sm hover:border-slate-400 hover:bg-slate-50 focus-visible:ring-slate-400/30",
     ghost: "text-slate-700 hover:bg-slate-100 focus-visible:ring-slate-400/30",
     danger: "bg-red-600 text-white shadow-sm hover:bg-red-500 focus-visible:ring-red-500/40",
   }[variant];
@@ -18,7 +18,7 @@ export function Button({ variant = "primary", size = "md", loading, className = 
 }
 
 export const Card = ({ children, className = "" }: { children: ReactNode; className?: string }) =>
-  <div className={`rounded-2xl border border-slate-200/80 bg-white p-6 shadow-card ${className}`}>{children}</div>;
+  <div className={`rounded-2xl border border-slate-200/80 bg-panel p-6 shadow-card ${className}`}>{children}</div>;
 
 type Tone = "slate" | "green" | "amber" | "red" | "indigo";
 const TONES: Record<Tone, { bg: string; dot: string }> = {
@@ -26,7 +26,7 @@ const TONES: Record<Tone, { bg: string; dot: string }> = {
   green: { bg: "bg-emerald-50 text-emerald-700 ring-emerald-200", dot: "bg-emerald-500" },
   amber: { bg: "bg-amber-50 text-amber-800 ring-amber-200", dot: "bg-amber-500" },
   red: { bg: "bg-red-50 text-red-700 ring-red-200", dot: "bg-red-500" },
-  indigo: { bg: "bg-indigo-50 text-indigo-700 ring-indigo-200", dot: "bg-indigo-500" },
+  indigo: { bg: "bg-indigo-50 text-accent ring-indigo-200", dot: "bg-indigo-500" },
 };
 export function Badge({ children, tone = "slate", dot = false }: { children: ReactNode; tone?: Tone; dot?: boolean }) {
   const t = TONES[tone];
@@ -39,7 +39,11 @@ export const ErrorBox = ({ message }: { message: string | null }) => message ?
     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" /><span>{message}</span></div> : null;
 
 export const Spinner = ({ label }: { label: string }) =>
-  <div className="flex items-center gap-2.5 py-6 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin text-indigo-500" />{label}</div>;
+  <div role="status" className="rounded-xl border border-slate-200 bg-panel p-5 text-sm text-slate-600">
+    <div className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin text-indigo-500" />{label}</div>
+    <div aria-hidden="true" className="mt-4 h-2 w-3/4 animate-pulse rounded-full bg-slate-200" />
+    <div aria-hidden="true" className="mt-2 h-2 w-1/2 animate-pulse rounded-full bg-slate-100" />
+  </div>;
 
 export const List = ({ items, tone = "slate" }: { items: string[]; tone?: Tone }) => items.length ?
   <ul className="space-y-1.5 text-sm text-slate-700">{items.map((x, i) => (
@@ -52,7 +56,7 @@ export const H = ({ children }: { children: ReactNode }) =>
 export const SectionTitle = ({ icon: I, title, children, action }: { icon?: Icon; title: ReactNode; children?: ReactNode; action?: ReactNode }) => (
   <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
     <div className="flex items-start gap-3">
-      {I && <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-100"><I className="h-[18px] w-[18px]" /></span>}
+      {I && <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-indigo-50 text-accent ring-1 ring-inset ring-indigo-100"><I className="h-[18px] w-[18px]" /></span>}
       <div><h2 className="text-lg font-semibold tracking-tight text-slate-900">{title}</h2>
         {children && <p className="mt-0.5 text-sm text-slate-500">{children}</p>}</div>
     </div>{action}
@@ -61,14 +65,29 @@ export const SectionTitle = ({ icon: I, title, children, action }: { icon?: Icon
 export const Stat = ({ label, value, hint, accent = false }: { label: string; value: ReactNode; hint?: ReactNode; accent?: boolean }) => (
   <div className={`rounded-xl border p-4 ${accent ? "border-indigo-200 bg-indigo-50/60" : "border-slate-200 bg-slate-50/60"}`}>
     <div className="text-xs font-medium text-slate-500">{label}</div>
-    <div className={`mt-1 text-xl font-semibold tracking-tight ${accent ? "text-indigo-700" : "text-slate-900"}`}>{value}</div>
+    <div className={`mt-1 text-xl font-semibold tracking-tight ${accent ? "text-accent" : "text-slate-900"}`}>{value}</div>
     {hint && <div className="mt-0.5 text-xs text-slate-500">{hint}</div>}
   </div>);
 
-export const PageHeader = ({ eyebrow, title, children, action }: { eyebrow?: string; title: ReactNode; children?: ReactNode; action?: ReactNode }) => (
+export const PageHeader = ({ eyebrow, title, children, action, level = "h1" }: { eyebrow?: string; title: ReactNode; children?: ReactNode; action?: ReactNode; level?: "h1" | "h2" }) => {
+  const Title = level;
+  return (
   <div className="flex flex-wrap items-end justify-between gap-4">
-    <div>{eyebrow && <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-indigo-600">{eyebrow}</div>}
-      <h1 className="font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">{title}</h1>
+    <div>{eyebrow && <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-accent">{eyebrow}</div>}
+      <Title className="font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">{title}</Title>
       {children && <p className="mt-2 max-w-2xl text-slate-600">{children}</p>}</div>
     {action}
   </div>);
+};
+
+export function SectionNav<T extends string>({ items, active, select, label }: { items: readonly T[]; active: T; select: (item: T) => void; label: string }) {
+  return <div className="segmented no-print" role="group" aria-label={label}>{items.map(item =>
+    <button type="button" key={item} aria-pressed={active === item} onClick={() => select(item)}>{item}</button>)}</div>;
+}
+
+export function SourceLink({ url, children }: { url: string; children?: ReactNode }) {
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return null; }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  return <a href={parsed.href} target="_blank" rel="noopener noreferrer" className="link break-all text-sm">{children ?? parsed.hostname}</a>;
+}
