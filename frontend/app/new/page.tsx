@@ -1,88 +1,124 @@
 "use client";
-import { useState } from "react";
-import type { ReactNode } from "react";
+
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
-import type { FieldErrors } from "react-hook-form";
+import { ArrowLeft, ArrowRight, Check, ClipboardList, Lightbulb, SlidersHorizontal, Users } from "lucide-react";
+import { useForm, type FieldPath } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Lightbulb, Globe2, Wallet, ArrowRight, Info } from "lucide-react";
 import { api } from "@/lib/api";
-import { Button, ErrorBox, PageHeader } from "@/components/ui";
+import { Button, ErrorBox } from "@/components/ui";
+
+function composeContext(audience: string, context: string) {
+  return [audience && `Target audience: ${audience}`, context].filter(Boolean).join("\n\n");
+}
 
 const schema = z.object({
-  problem_statement: z.string().min(10, "Describe the idea or problem in at least 10 characters").max(4000),
-  industry: z.string().min(2, "Required"),
-  geography: z.string().min(2, "Required"),
-  budget: z.number({ invalid_type_error: "Enter a number" }).min(0),
-  currency: z.string().length(3, "Use a 3-letter code, e.g. USD"),
-  timeline: z.string().min(1, "Required"),
-  team_size: z.number({ invalid_type_error: "Enter a number" }).int().min(1).max(1000),
-  technical_expertise: z.string().min(2, "Required"),
-  extra_context: z.string().max(4000).optional(),
+  problem_statement: z.string().trim().min(10, "Describe the problem in at least 10 characters.").max(4000),
+  audience: z.string().trim().max(1200),
+  extra_context: z.string().trim().max(4000),
+  industry: z.string().trim().min(2, "Enter an industry or use the default.").max(200),
+  geography: z.string().trim().min(2, "Enter a geography or use the default.").max(200),
+  budget: z.number({ invalid_type_error: "Enter a number." }).min(0),
+  currency: z.string().trim().length(3, "Use a three-letter currency code."),
+  timeline: z.string().trim().min(1, "Enter an indicative timeline.").max(100),
+  team_size: z.number({ invalid_type_error: "Enter a team size." }).int().min(1).max(1000),
+  technical_expertise: z.string().trim().min(2, "Describe technical expertise or use the default.").max(200),
+}).refine(values => composeContext(values.audience, values.extra_context).length <= 4000, {
+  path: ["extra_context"], message: "Keep the audience and additional context under 4,000 characters combined.",
 });
 type Values = z.infer<typeof schema>;
-
-function F({ label, name, errors, children, hint }: { label: string; name: keyof Values; errors: FieldErrors<Values>; children: ReactNode; hint?: string }) {
-  const e = errors[name];
-  return (<label className="block"><span className="text-sm font-medium text-slate-800">{label}</span>{children}
-    {hint && !e && <span className="mt-1 block text-xs text-slate-500">{hint}</span>}
-    {e && <span className="mt-1 block text-xs font-medium text-red-600">{e.message as string}</span>}</label>);
-}
-
-function Section({ icon: I, title, desc, children }: { icon: typeof Lightbulb; title: string; desc: string; children: ReactNode }) {
-  return (<section className="grid gap-6 border-t border-slate-200/80 py-7 first:border-t-0 first:pt-0 md:grid-cols-[220px_1fr]">
-    <div><div className="flex items-center gap-2 font-semibold text-slate-900"><I className="h-4 w-4 text-indigo-600" />{title}</div>
-      <p className="mt-1 text-sm text-slate-500">{desc}</p></div>
-    <div className="space-y-4">{children}</div>
-  </section>);
-}
+const defaults: Values = {
+  problem_statement: "", audience: "", extra_context: "", industry: "Unspecified", geography: "Unspecified",
+  budget: 0, currency: "USD", timeline: "4 weeks", team_size: 1, technical_expertise: "Unspecified",
+};
+const steps = [
+  { label: "Problem", icon: Lightbulb, title: "What problem are you trying to solve?", detail: "Describe what people struggle with today and why it matters." },
+  { label: "Audience", icon: Users, title: "Who experiences this problem?", detail: "Describe the people or teams you would like to help." },
+  { label: "Constraints", icon: SlidersHorizontal, title: "What are you working with?", detail: "Adjust the defaults if you know your scope, market, or resources." },
+  { label: "Review", icon: ClipboardList, title: "Review your project brief.", detail: "You can edit any answer before creating the project." },
+];
+const fields: FieldPath<Values>[][] = [["problem_statement"], ["audience", "extra_context"], ["industry", "geography", "budget", "currency", "timeline", "team_size", "technical_expertise"]];
+const labels: Record<keyof Values,string> = { problem_statement: "Problem statement", audience: "Target audience", extra_context: "Additional context", industry: "Industry", geography: "Geographic focus", budget: "Budget", currency: "Currency", timeline: "Timeline", team_size: "Team size", technical_expertise: "Technical expertise" };
+const examples = [
+  { label: "Food waste", problem: "Independent cafés struggle to predict daily pastry demand, so they waste stock or sell out early.", audience: "Independent café owners and shop managers" },
+  { label: "Freelancer admin", problem: "Independent designers lose billable hours chasing overdue invoices across email and spreadsheets.", audience: "Freelance designers working with multiple clients" },
+  { label: "Clinic scheduling", problem: "Small clinics lose appointment capacity when patients cancel and staff cannot fill the slots quickly.", audience: "Practice managers at independent clinics" },
+];
+const key = "founder-brief-v1";
 
 export default function NewProject() {
   const router = useRouter();
+  const [step, setStep] = useState(0);
   const [err, setErr] = useState<string | null>(null);
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<Values>({
-    resolver: zodResolver(schema), defaultValues: { currency: "USD", team_size: 1, budget: 0, timeline: "4 weeks" } });
+  const [saved, setSaved] = useState(false);
+  const { register, reset, watch, trigger, setValue, handleSubmit, formState: { errors, isSubmitting } } = useForm<Values>({ resolver: zodResolver(schema), defaultValues: defaults });
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const draft = JSON.parse(raw) as Partial<Values>;
+        const clean = Object.fromEntries(Object.entries(defaults).map(([name, fallback]) => {
+          const value = draft[name as keyof Values];
+          return [name, typeof value === typeof fallback ? value : fallback];
+        }));
+        reset({ ...defaults, ...clean });
+        setSaved(true);
+      }
+    } catch { /* A draft is optional. */ }
+    const subscription = watch(values => {
+      try { localStorage.setItem(key, JSON.stringify(values)); setSaved(true); } catch { setSaved(false); }
+    });
+    return () => subscription.unsubscribe();
+  }, [watch, reset]);
+  const values = watch();
+  const current = steps[step];
 
-  async function onSubmit(v: Values) {
-    setErr(null);
-    try { const p = await api.create({ ...v, currency: v.currency.toUpperCase(), extra_context: v.extra_context ?? "" }); router.push(`/projects/${p.id}`); }
-    catch (e) { setErr((e as Error).message); }
+  async function continueStep() {
+    if (await trigger(fields[step], { shouldFocus: true })) setStep(step + 1);
   }
-  return (<div className="mx-auto max-w-4xl space-y-8">
-    <PageHeader eyebrow="New project" title="Describe your idea">The more concrete you are about the problem and your constraints, the sharper the ideas, research and plan will be.</PageHeader>
-    <form onSubmit={handleSubmit(onSubmit)} className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-card sm:p-8">
-      <Section icon={Lightbulb} title="The idea" desc="What problem are you solving, and for whom?">
-        <F label="Startup idea or problem" name="problem_statement" errors={errors}>
-          <textarea rows={5} className="field resize-y" placeholder="e.g. Independent coffee shops struggle to predict daily pastry demand, so they waste food or sell out early." {...register("problem_statement")} /></F>
-        <F label="Additional context (optional)" name="extra_context" errors={errors}>
-          <textarea rows={2} className="field resize-y" placeholder="Anything you already know: existing customers, failed attempts, unfair advantages..." {...register("extra_context")} /></F>
-      </Section>
-      <Section icon={Globe2} title="Market" desc="Where research should focus.">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <F label="Industry" name="industry" errors={errors}><input className="field" placeholder="e.g. Food & beverage SaaS" {...register("industry")} /></F>
-          <F label="Target geography" name="geography" errors={errors}><input className="field" placeholder="e.g. United States" {...register("geography")} /></F>
-        </div>
-      </Section>
-      <Section icon={Wallet} title="Resources" desc="Your constraints shape the MVP scope and budget.">
-        <div className="grid gap-4 sm:grid-cols-[1fr_120px]">
-          <F label="Budget" name="budget" errors={errors}><input type="number" step="any" className="field" {...register("budget", { valueAsNumber: true })} /></F>
-          <F label="Currency" name="currency" errors={errors}><input className="field uppercase" maxLength={3} {...register("currency")} /></F>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <F label="Timeline" name="timeline" errors={errors}><input className="field" {...register("timeline")} /></F>
-          <F label="Team size" name="team_size" errors={errors}><input type="number" className="field" {...register("team_size", { valueAsNumber: true })} /></F>
-        </div>
-        <F label="Technical expertise" name="technical_expertise" errors={errors} hint="e.g. beginner, comfortable with Python and React">
-          <input className="field" {...register("technical_expertise")} /></F>
-      </Section>
-      <div className="space-y-4 border-t border-slate-200/80 pt-6">
-        <ErrorBox message={err} />
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="flex items-center gap-1.5 text-xs text-slate-500"><Info className="h-3.5 w-3.5" />Nothing runs until you press Generate ideas on the next screen.</p>
-          <Button type="submit" size="lg" loading={isSubmitting}>Create project<ArrowRight className="h-4 w-4" /></Button>
-        </div>
+  async function submit({ audience, extra_context, ...brief }: Values) {
+    setErr(null);
+    try {
+      const project = await api.create({ ...brief, currency: brief.currency.toUpperCase(), extra_context: composeContext(audience, extra_context) });
+      try { localStorage.removeItem(key); } catch { /* Project is already persisted. */ }
+      router.push(`/projects/${project.id}`);
+    } catch (error) { setErr((error as Error).message); }
+  }
+  function input(name: keyof Values, options: { rows?: number; placeholder?: string; maxLength?: number; numeric?: boolean; hint?: string } = {}) {
+    const props = { className: "field", placeholder: options.placeholder, maxLength: options.maxLength, "aria-invalid": !!errors[name],
+      "aria-describedby": errors[name] || options.hint ? `${name}-hint` : undefined, ...register(name, { valueAsNumber: options.numeric }) };
+    return <label className="block text-sm font-medium">{labels[name]}
+      {options.rows ? <textarea rows={options.rows} {...props} /> : <input type={options.numeric ? "number" : "text"} step="any" {...props} />}
+      {(errors[name] || options.hint) && <span id={`${name}-hint`} className={`mt-1 block text-xs ${errors[name] ? "text-red-700" : "text-slate-500"}`}>{errors[name]?.message ?? options.hint}</span>}
+    </label>;
+  }
+  return <div className="wizard">
+    <aside className="wizard-rail"><p className="eyebrow">New project</p><h1>Project brief</h1>
+      <ol>{steps.map(({ label, icon: Icon }, i) => <li key={label}>
+        <button type="button" disabled={i >= step || isSubmitting} aria-current={i === step ? "step" : undefined} onClick={() => setStep(i)}>
+          <span className="stage-icon">{i < step ? <Check size={16} /> : <Icon size={16} />}</span>{label}</button>
+      </li>)}</ol>
+      <p className="wizard-note">Your brief guides ideation, market research, and MVP planning.</p>
+    </aside>
+    <form noValidate className="wizard-form" onSubmit={event => { event.preventDefault(); if (step < 3) void continueStep(); else void handleSubmit(submit, invalid => {
+      const first = fields.findIndex(group => group.some(name => invalid[name]));
+      if (first >= 0) setStep(first);
+    })(); }}>
+      <div className="wizard-progress" role="progressbar" aria-label="Project brief progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={step + 1}>{steps.map(({ label }, i) => <span key={label} data-filled={i <= step} />)}</div>
+      <div className="stage-enter space-y-5" key={step}>
+        <div><span className="text-xs font-semibold text-accent">Step {step + 1} of {steps.length}</span><h2 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">{current.title}</h2><p className="mt-2 text-sm text-slate-600">{current.detail}</p></div>
+        {step === 0 && <>{input("problem_statement", { rows: 6, maxLength: 4000, placeholder: "Independent cafés struggle to predict daily pastry demand…" })}
+          <div><p className="mb-2 text-xs text-slate-500">Try an example</p><div className="flex flex-wrap gap-2">{examples.map(example => <Button type="button" key={example.label} variant="secondary" size="sm" onClick={() => { setValue("problem_statement", example.problem, { shouldValidate: true }); setValue("audience", example.audience); }}>{example.label}</Button>)}</div></div></>}
+        {step === 1 && <>{input("audience", { rows: 4, maxLength: 1200, hint: "Optional. Describe a role, situation, or customer segment." })}{input("extra_context", { rows: 3, maxLength: 4000, hint: "Optional. Add useful background or approaches you have already tried." })}</>}
+        {step === 2 && <div className="grid gap-4 sm:grid-cols-2">{input("industry")}{input("geography")}{input("budget", { numeric: true, hint: "Leave at zero if you have no budget to enter." })}{input("currency", { maxLength: 3 })}{input("timeline")}{input("team_size", { numeric: true })}{input("technical_expertise", { hint: "For example, comfortable with Python and React." })}</div>}
+        {step === 3 && <div className="space-y-3">{fields.map((group, i) => <section className="rounded-xl border border-slate-200 bg-slate-50 p-4" key={steps[i].label}>
+          <div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">{steps[i].label}</h3><Button type="button" variant="ghost" size="sm" disabled={isSubmitting} onClick={() => setStep(i)}>Edit {steps[i].label.toLowerCase()}</Button></div>
+          <dl className="grid gap-3 sm:grid-cols-2">{group.map(name => <div key={name}><dt className="text-xs text-slate-500">{labels[name]}</dt><dd className="text-sm">{values[name] === "" ? "Unspecified" : String(values[name])}</dd></div>)}</dl></section>)}</div>}
       </div>
+      <ErrorBox message={err} />
+      <div className="wizard-actions"><div className="flex items-center gap-3">{step > 0 && <Button type="button" variant="ghost" disabled={isSubmitting} onClick={() => setStep(step - 1)}><ArrowLeft size={16} /> Back</Button>}{saved && <span className="text-xs text-slate-500">Draft saved on this device</span>}</div>
+        <Button type="submit" size="lg" loading={isSubmitting}>{step === 3 ? "Create project" : "Continue"}<ArrowRight size={16} /></Button></div>
     </form>
-  </div>);
+  </div>;
 }

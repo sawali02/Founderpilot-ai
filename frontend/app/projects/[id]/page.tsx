@@ -1,108 +1,158 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
-import type { ReactNode } from "react";
+
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Check, Lightbulb, Search, Scale, FileText, Sparkles, RotateCcw, Loader2 } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, FileText, LayoutDashboard, Lightbulb, Lock, RotateCcw, Scale, Search, Sparkles } from "lucide-react";
 import { api } from "@/lib/api";
+import { stageInfo, stepIndex, STEPS } from "@/lib/stages";
 import type { Idea, Project, Research } from "@/types";
-import { Badge, Button, ErrorBox, Spinner } from "@/components/ui";
+import { Badge, Button, Card, ErrorBox, PageHeader, SectionTitle, Spinner } from "@/components/ui";
 import IdeaExplorer from "@/components/IdeaExplorer";
-import ResearchDashboard from "@/components/ResearchDashboard";
-import ValidationPanel, { Decision } from "@/components/ValidationPanel";
+import ResearchDashboard, { ResearchTimeline } from "@/components/ResearchDashboard";
+import ValidationPanel from "@/components/ValidationPanel";
 import BlueprintPanel from "@/components/BlueprintPanel";
-import { STEPS, stageInfo, stepIndex } from "@/lib/stages";
 
-type Tab = "ideas" | "research" | "validation" | "blueprint";
-const AFTER_RESEARCH = ["awaiting_mvp_direction", "planning", "planning_failed", "blueprint_ready"];
-const TAB_ICON = { ideas: Lightbulb, research: Search, validation: Scale, blueprint: FileText };
+const sections = [
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "ideas", label: "Solutions", icon: Lightbulb },
+  { id: "research", label: "Research", icon: Search },
+  { id: "validation", label: "Validation", icon: Scale },
+  { id: "blueprint", label: "MVP Blueprint", icon: FileText },
+] as const;
+type Tab = typeof sections[number]["id"];
+const afterResearch = ["awaiting_mvp_direction", "planning", "planning_failed", "blueprint_ready"];
+const running = ["running_ideation", "running_research", "planning"];
 
-function Stepper({ step }: { step: number }) {
-  return (<ol className="flex items-center gap-1 overflow-x-auto pb-1">{STEPS.map((l, i) => {
-    const done = i < step, cur = i === step;
-    return (<li key={l} className="flex flex-1 items-center gap-1 last:flex-none">
-      <div className="flex shrink-0 items-center gap-2">
-        <span className={`grid h-7 w-7 place-items-center rounded-full text-xs font-semibold transition ${done ? "bg-emerald-500 text-white" : cur ? "bg-indigo-600 text-white ring-4 ring-indigo-100" : "bg-slate-100 text-slate-400 ring-1 ring-inset ring-slate-200"}`}>
-          {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i + 1}</span>
-        <span className={`whitespace-nowrap text-sm ${cur ? "font-semibold text-slate-900" : done ? "font-medium text-slate-700" : "text-slate-400"}`}>{l}</span>
-      </div>
-      {i < STEPS.length - 1 && <span className={`mx-2 h-px min-w-4 flex-1 ${done ? "bg-emerald-300" : "bg-slate-200"}`} />}
-    </li>); })}</ol>);
+function defaultSection(s: string): Tab {
+  if (s === "blueprint_ready" || s === "planning" || s === "planning_failed") return "blueprint";
+  if (s === "awaiting_mvp_direction") return "validation";
+  if (s === "running_research" || s === "research_failed") return "research";
+  return s === "created" ? "overview" : "ideas";
 }
 
-function ActionCard({ tone, icon: I, title, children }: { tone: "indigo" | "red"; icon: typeof Sparkles; title: string; children: ReactNode }) {
-  const t = tone === "red" ? "border-red-200 bg-gradient-to-br from-red-50 to-white" : "border-indigo-200 bg-gradient-to-br from-indigo-50 to-white";
-  const ic = tone === "red" ? "bg-red-100 text-red-600" : "bg-indigo-100 text-indigo-600";
-  return (<div className={`flex flex-col gap-4 rounded-2xl border p-6 shadow-card sm:flex-row sm:items-center ${t}`}>
-    <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${ic}`}><I className="h-5 w-5" /></span>
-    <div className="flex-1"><div className="font-semibold text-slate-900">{title}</div></div>
-    <div className="flex flex-col gap-2 sm:items-end">{children}</div>
-  </div>);
+function ProgressStepper({ step }: { step: number }) {
+  return <ol className="progress-steps" aria-label="Workflow progress">{STEPS.map((label, i) => <li key={label} aria-current={step === i ? "step" : undefined} data-done={i < step}>
+    <span>{i < step ? <Check size={14} aria-label="Completed" /> : i + 1}</span>{label}
+  </li>)}</ol>;
 }
 
 export default function ProjectPage() {
   const id = Number(useParams<{ id: string }>().id);
-  const [p, setP] = useState<Project | null>(null);
+  return <ProjectWorkspace key={id} id={id} />;
+}
+
+function ProjectWorkspace({ id }: { id: number }) {
+  const [p, setProject] = useState<Project | null>(null);
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [research, setResearch] = useState<Research[]>([]);
   const [tab, setTab] = useState<Tab | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const request = useRef(0);
+  const pending = useRef(false);
+  const stageContent = useRef<HTMLDivElement>(null);
+  const previousSection = useRef<Tab>();
 
   const load = useCallback(async () => {
+    const version = ++request.current;
     try {
-      const proj = await api.project(id); setP(proj);
-      if (proj.workflow_status !== "created") setIdeas(await api.ideas(id));
-      if (AFTER_RESEARCH.includes(proj.workflow_status)) setResearch(await api.research(id));
-    } catch (e) { setErr((e as Error).message); }
+      const project = await api.project(id);
+      if (version !== request.current) return;
+      setProject(project);
+      const [solutions, findings] = await Promise.all([
+        project.workflow_status === "created" ? [] : api.ideas(id),
+        afterResearch.includes(project.workflow_status) ? api.research(id) : [],
+      ]);
+      if (version !== request.current) return;
+      setIdeas(solutions); setResearch(findings); setLoadError(null);
+    } catch (e) {
+      if (version === request.current) setLoadError((e as Error).message);
+    }
   }, [id]);
-  useEffect(() => { load(); }, [load]);
 
-  async function run(fn: () => Promise<unknown>) {
-    setBusy(true); setErr(null);
-    try { await fn(); } catch (e) { setErr((e as Error).message); }
-    finally { setBusy(false); await load(); setTab(null); }
+  useEffect(() => { void load(); return () => { request.current++; }; }, [load]);
+  const status = p?.workflow_status;
+  useEffect(() => {
+    if (!busy && (!status || !running.includes(status))) return;
+    const timer = setInterval(load, 3000);
+    return () => clearInterval(timer);
+  }, [busy, status, load]);
+
+  async function run(action: () => Promise<Project>) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true); setError(null); setTab(null);
+    try {
+      const project = await action();
+      request.current++;
+      setProject(project);
+    } catch (e) { setError((e as Error).message); }
+    finally { await load(); pending.current = false; setBusy(false); }
   }
-  if (!p) return err ? <ErrorBox message={err} /> : <Spinner label="Loading project" />;
 
-  const s = p.workflow_status, info = stageInfo(s), step = stepIndex(s);
-  const tabs: [Tab, string, boolean][] = [["ideas", "Ideas", s !== "created"], ["research", "Research", AFTER_RESEARCH.includes(s)],
-    ["validation", "Validation", AFTER_RESEARCH.includes(s)], ["blueprint", "Blueprint", s === "blueprint_ready"]];
-  const defaultTab: Tab = s === "blueprint_ready" ? "blueprint" : s === "awaiting_mvp_direction" ? "validation" : "ideas";
-  const active = tab ?? defaultTab;
-  const meta = [p.industry, p.geography, p.budget !== undefined && p.currency ? `${p.currency} ${p.budget.toLocaleString()} budget` : null].filter(Boolean) as string[];
+  const active = tab ?? (status ? defaultSection(status) : null);
+  useEffect(() => {
+    if (!active) return;
+    if (previousSection.current && previousSection.current !== active) {
+      stageContent.current?.focus({ preventScroll: true });
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+    previousSection.current = active;
+  }, [active]);
 
-  return (<div className="space-y-6">
-    <Link href="/projects" className="no-print inline-flex items-center gap-1 text-sm text-slate-500 transition hover:text-slate-900"><ArrowLeft className="h-4 w-4" />All projects</Link>
+  if (!p) return <div>{loadError ? <><ErrorBox message={loadError} /><Button className="mt-3" variant="secondary" onClick={load}>Retry loading project</Button></> : <Spinner label="Loading project" />}</div>;
+  const s = p.workflow_status;
+  const enabled: Record<Tab, boolean> = {
+    overview: true, ideas: s !== "created", research: s === "running_research" || s === "research_failed" || afterResearch.includes(s),
+    validation: afterResearch.includes(s), blueprint: ["planning", "planning_failed", "blueprint_ready"].includes(s),
+  };
+  const info = stageInfo(s);
+  const metadata = [p.industry, p.geography, p.currency && p.budget !== undefined ? `${p.currency} ${p.budget.toLocaleString()} budget` : ""].filter(x => x && x !== "Unspecified");
 
-    <header className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-card">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">{p.name}</h1>
-        <Badge tone={info.tone} dot>{info.label}</Badge>
+  return <div className="project-shell" data-collapsed={collapsed}>
+    <aside className="workspace-rail no-print">
+      <Link href="/projects" className="workspace-back"><ArrowLeft size={15} /><span>All projects</span></Link>
+      <div className="workspace-project"><span className="stage-icon"><Sparkles size={17} /></span><strong title={p.name}>{p.name}</strong>
+        <button type="button" className="icon-button" aria-expanded={!collapsed} aria-label={collapsed ? "Expand project navigation" : "Collapse project navigation"} onClick={() => setCollapsed(!collapsed)}><ChevronDown size={16} /></button></div>
+      <nav className="workspace-nav" aria-label="Project navigation">{sections.map(({ id: key, label, icon: Icon }) => <button type="button" key={key} disabled={!enabled[key]} aria-label={label} title={label} aria-current={active === key ? "page" : undefined} onClick={() => setTab(key)}>
+        <Icon size={17} /><span>{label}</span>{!enabled[key] && <Lock size={12} className="workspace-lock" />}
+      </button>)}</nav>
+    </aside>
+
+    <div className="workspace-main">
+      <header className="workspace-header">
+        <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-sm font-medium text-slate-500">Project workspace</span><Badge tone={info.tone} dot>{info.label}</Badge></div>
+        <h1>{p.name}</h1>
+        <div className="no-print"><ProgressStepper step={stepIndex(s)} /></div>
+      </header>
+      <ErrorBox message={error} />
+      {loadError && <><ErrorBox message={loadError} /><Button variant="secondary" onClick={load}>Refresh project data</Button></>}
+      {busy && !running.includes(s) && <p className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm text-accent" role="status">Request submitted. Waiting for the backend to respond.</p>}
+      <div ref={stageContent} tabIndex={-1} className="stage-enter space-y-5 outline-none" key={active}>
+        {active === "overview" && <><PageHeader level="h2" title="Overview">Your project brief and current workflow status.</PageHeader>
+          <Card><SectionTitle icon={Lightbulb} title="Problem statement" /><p className="whitespace-pre-wrap text-slate-600">{p.problem_statement}</p>
+            {!!metadata.length && <div className="mt-4 flex flex-wrap gap-2">{metadata.map(item => <Badge key={item}>{item}</Badge>)}</div>}</Card>
+          {s === "created" ? <Card><SectionTitle icon={Sparkles} title="Generate solution directions">The workflow will pause so you can shortlist up to three ideas for research.</SectionTitle>
+            <Button loading={busy} onClick={() => run(() => api.start(id))}>Generate ideas</Button></Card> :
+            <Button onClick={() => setTab(defaultSection(s))}>Open current stage</Button>}</>}
+        {active === "ideas" && <><PageHeader level="h2" title="Solution explorer">Compare possible ways to address your project brief.</PageHeader>
+          {s === "running_ideation" ? <Spinner label="The ideation agent is generating solutions" /> : <IdeaExplorer ideas={ideas} editable={s === "awaiting_idea_selection"} busy={busy} onSubmit={(ids, notes) => run(() => api.approveIdeas(id, ids, notes))} />}</>}
+        {active === "research" && <><PageHeader level="h2" title="Research workspace">Inspect market evidence and the activity recorded for each shortlisted solution.</PageHeader>
+          <ResearchTimeline status={s} />
+          {s === "research_failed" && <Card><SectionTitle icon={RotateCcw} title="Research or validation stopped">Your shortlist is saved. Retry resumes from the failed step.</SectionTitle>
+            <Button loading={busy} onClick={() => run(() => api.retryResearch(id))}>Retry research</Button></Card>}
+          {s === "running_research" ? <Spinner label="Research and validation are running. Findings appear when the backend saves them." /> : <ResearchDashboard items={research} />}</>}
+        {active === "validation" && <><PageHeader level="h2" title="Validation dashboard">Review opportunity scores, market evidence, and risks before committing to an MVP.</PageHeader>
+          <ValidationPanel projectId={id} ideas={ideas} research={research} canDecide={s === "awaiting_mvp_direction"} busy={busy} onDecide={decision => run(() => api.approveMvp(id, decision))} /></>}
+        {active === "blueprint" && <><PageHeader level="h2" title="MVP blueprint">Plan the scope, effort, and experiments for the direction you chose.</PageHeader>
+          {s === "planning" && <Spinner label="The planner is generating your blueprint" />}
+          {s === "planning_failed" && <Card><SectionTitle icon={RotateCcw} title="Planning stopped">Your MVP decision is saved.</SectionTitle>
+            <Button loading={busy} onClick={() => run(() => api.retryPlanning(id))}>Retry planning</Button></Card>}
+          {s === "blueprint_ready" && <BlueprintPanel projectId={id} />}</>}
       </div>
-      {p.problem_statement && <p className="mt-2 max-w-3xl leading-relaxed text-slate-600">{p.problem_statement}</p>}
-      {meta.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{meta.map((m) => <span key={m} className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{m}</span>)}</div>}
-      <div className="no-print mt-6 border-t border-slate-100 pt-5"><Stepper step={step} /></div>
-    </header>
-    <ErrorBox message={err} />
-
-    {s === "created" && <ActionCard tone="indigo" icon={Sparkles} title="Ready. The Ideation Agent will generate 5-10 solutions, then pause for your selection.">
-      <Button size="lg" loading={busy} onClick={() => run(() => api.start(id))}>Generate ideas</Button>{busy && <p className="text-xs text-slate-500">Calling the LLM...</p>}</ActionCard>}
-    {s === "research_failed" && <ActionCard tone="red" icon={RotateCcw} title="Research or validation hit an LLM error. Your selection is saved; retry resumes from the failed step.">
-      <Button variant="danger" loading={busy} onClick={() => run(() => api.retryResearch(id))}>Retry</Button></ActionCard>}
-    {s === "planning_failed" && <ActionCard tone="red" icon={RotateCcw} title="Planning hit an LLM error. Your decision is saved.">
-      <Button variant="danger" loading={busy} onClick={() => run(() => api.retryPlanning(id))}>Retry planning</Button></ActionCard>}
-    {busy && ["awaiting_idea_selection", "awaiting_mvp_direction"].includes(s) && <div className="flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-800">
-      <Loader2 className="h-4 w-4 animate-spin" />Working... this can take a few minutes. Keep this tab open.</div>}
-
-    {tabs.some(([, , on]) => on) && <div className="no-print inline-flex gap-1 rounded-xl border border-slate-200/80 bg-white p-1 shadow-card">{tabs.filter(([, , on]) => on).map(([t, l]) => {
-      const I = TAB_ICON[t];
-      return (<button key={t} onClick={() => setTab(t)} className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${active === t ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}>
-        <I className="h-4 w-4" />{l}</button>); })}</div>}
-
-    {active === "ideas" && s !== "created" && <IdeaExplorer ideas={ideas} editable={s === "awaiting_idea_selection"} busy={busy} onSubmit={(ids, notes) => run(() => api.approveIdeas(id, ids, notes))} />}
-    {active === "research" && <ResearchDashboard items={research} />}
-    {active === "validation" && <ValidationPanel projectId={id} canDecide={s === "awaiting_mvp_direction"} busy={busy} onDecide={(d: Decision) => run(() => api.approveMvp(id, d))} />}
-    {active === "blueprint" && <BlueprintPanel projectId={id} />}
-  </div>);
+    </div>
+  </div>;
 }

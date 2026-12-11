@@ -1,23 +1,28 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, Plus } from "lucide-react";
+import { ArrowUpRight, Compass, Moon, Sun } from "lucide-react";
+import { useEffect, useState } from "react";
 
 export default function Nav() {
   const path = usePathname();
-  const onProjects = path.startsWith("/projects");
-  return (<nav className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/80 backdrop-blur-md">
-    <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3">
-      <Link href="/" className="group flex items-center gap-2.5 font-semibold tracking-tight text-slate-900">
-        <span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-indigo-500 to-indigo-700 text-white shadow-sm transition group-hover:shadow-glow">
-          <Compass className="h-[18px] w-[18px]" /></span>
-        FounderPilot<span className="-ml-1.5 text-indigo-600">AI</span>
-      </Link>
-      <div className="flex items-center gap-1 text-sm">
-        <Link href="/projects" className={`rounded-lg px-3 py-1.5 font-medium transition ${onProjects ? "bg-slate-100 text-slate-900" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}>Projects</Link>
-        <Link href="/new" className="ml-1 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white shadow-sm transition hover:bg-indigo-500 hover:shadow-glow">
-          <Plus className="h-4 w-4" />New project</Link>
+  const [light, setLight] = useState(false);
+  useEffect(() => setLight(document.documentElement.dataset.theme === "light"), []);
+  function toggleTheme() {
+    const theme = light ? "dark" : "light";
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem("founder-theme", theme); } catch { /* Theme still applies for this session. */ }
+    setLight(!light);
+  }
+  return <nav className="top-nav" aria-label="Main navigation">
+    <div className="nav-inner">
+      <Link href="/" className="wordmark"><span className="brand-icon"><Compass size={21} /></span><span>FounderPilot<span className="brand-ai"> AI</span></span></Link>
+      {path === "/" && <div className="nav-center"><a href="#workflow">Workflow</a><a href="#capabilities">Capabilities</a><a href="#system">System check</a></div>}
+      <div className="nav-actions">
+        <button className="icon-button" type="button" onClick={toggleTheme} aria-label={light ? "Switch to dark mode" : "Switch to light mode"}>{light ? <Moon size={17} /> : <Sun size={17} />}</button>
+        <Link href="/projects" aria-current={path === "/projects" ? "page" : undefined} className="nav-projects">Projects</Link>
+        <Link href="/new" className="cta cta-small"><span>New project</span><ArrowUpRight size={15} /></Link>
       </div>
     </div>
-  </nav>);
+  </nav>;
 }
