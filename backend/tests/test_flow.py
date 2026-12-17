@@ -1,7 +1,6 @@
 import os, tempfile
 d = tempfile.mkdtemp()
-os.environ["APP_DB_URL"] = f"sqlite:///{d}/app.db"
-os.environ["CHECKPOINT_DB"] = f"{d}/cp.db"
+# The test databases are set up in conftest.py, before any module imports the app.
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -23,6 +22,9 @@ BODY = dict(problem_statement="Students struggle to find internships", industry=
             geography="India", budget=1000, currency="USD", timeline="7 days", team_size=3,
             technical_expertise="intermediate")
 client = TestClient(app)
+# Every project route needs a logged-in account: the shared client logs in as one test user.
+TEST_USER = client.post("/api/auth/signup", json={"email": "tester@example.com", "password": "test-pass-123"}).json()
+client.headers["Authorization"] = f"Bearer {TEST_USER['token']}"
 
 def fake_assess(idea, res, brief):
     return {"idea_id": idea["id"], "title": idea["title"], "criteria": {c: {"score": 3, "explanation": "e", "evidence_backed": False, "source_urls": []} for c in CRITERIA},
